@@ -274,3 +274,15 @@ details.fail a{color:var(--accent);text-decoration:none}
 .stuck { margin-top:8px; font-size:13px; line-height:1.62; color:#7a4a00;
   background:rgba(200,132,0,.09); border-left:3px solid var(--warn); padding:8px 10px; border-radius:0 6px 6px 0; }
 .stuck b { color:var(--warn); }
+
+/* 3-1 示范句标注：灰底，不抢输入框 */
+.demoNote {
+  margin: 10px 0 16px;
+  padding: 10px 12px;
+  background: #f4f5f7;
+  border-left: 3px solid #b9bec7;
+  border-radius: 4px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: #4a4f57;
+}
