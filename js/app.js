@@ -31,7 +31,14 @@
       return m;
     } catch (e) { return JSON.parse(JSON.stringify(DEFAULT)); }
   }
-  function save() { try { localStorage.setItem(LS_KEY, JSON.stringify(S)); } catch (e) {} }
+  var CUR = 'home';
+  /* 顶栏和「检查一下」必须同源：任何一次保存都重算顶栏，
+     否则会出现「内容填完了但顶栏还灰着」「顶栏绿了但点检查被打回」。 */
+  function save() {
+    try { localStorage.setItem(LS_KEY, JSON.stringify(S)); } catch (e) {}
+    var n = document.getElementById('nav');
+    if (n && CUR) n.innerHTML = renderNav(CUR);
+  }
 
   /* ---------- 导航 ---------- */
   var STAGES = [
@@ -46,9 +53,18 @@
     if (id === '1-1') { var e = checkL11(); return e.length === 0; }
     if (id === '1-2') { var e2 = checkL12(); return e2.length === 0; }
     if (id.indexOf('2-') === 0) { var L = S.levels['level' + id.slice(2)]; return !!(L && L.done); }
-    if (id === '3-1') return !!(S.layer3.p31.one && S.layer3.p31.one.length <= 80);
-    if (id === '3-2') return S.layer3.p32.q.every(function (q) { return (q || '').length >= 50; });
-    if (id === '3-3') return artifactReady() && !!(S.layer3.p33.title);
+    // 顶栏的「过没过」必须和用户点「检查一下」用的是同一套规则，
+    // 否则会出现顶栏 12/12、点进去却被打回
+    if (id === '3-1') return l31Errs(S.layer3.p31).length === 0;
+    if (id === '3-2') return l32Errs(S.layer3.p32).length === 0;
+    if (id === '3-3') {
+      // 和页面底部那句「四块齐了…」用同一个判断，别只看标题
+      var pb = S.layer3.p33.blocks || [];
+      return artifactReady() && !!(S.layer3.p33.title || '').trim() &&
+        ['level1', 'level2', 'level3', 'level4'].every(function (k, i) {
+          return S.levels[k].done && pb[i] && (pb[i].text || '').trim();
+        });
+    }
     return false;
   }
   function progress() {
@@ -143,6 +159,7 @@
     renderHome();
   }
   function shell(cur, inner) {
+    CUR = cur;
     $('nav').innerHTML = renderNav(cur);
     $('stage').innerHTML = inner;
     window.scrollTo(0, 0);
@@ -204,7 +221,9 @@
         // ① 开头六个词 = 自我介绍；不禁「我」开头（会误杀正例「我在错一个就废的场景里待过」）
         // ② 整栏只是「岗位+年限」
         // ③ 长度 ≥12 字
-        if (/^(做过|负责过|参与过|熟悉|了解|掌握)/.test(sk))
+        // 「做了/干了」只在紧跟年限时才算空话开头：单加这两个词会误杀
+        // 「做了两个流片项目之后，我习惯先想清楚错在哪再动手」这类好答案
+        if (/^(做过|负责过|参与过|熟悉|了解|掌握)/.test(sk) || /^(做了|干了)\s*(\d|零|一|二|三|四|五|六|七|八|九|十|两)\s*年/.test(sk))
           errs.push('第 ' + n + ' 行开头是自我介绍，不是能力——把「做过什么」换成「因此具备了哪种判断力」。');
         else if (_yearRe.test(sk) && sk.length < 20)
           errs.push('第 ' + n + ' 行只写了年限和岗位，没说这让你具备了哪种能力。');
@@ -809,6 +828,7 @@
       status = '<p class="small">四关都过了。</p>';
     else
       status = '<p class="small">这份还没跑完：还差' + esc(missing.join('、')) + '。</p>';
+    CUR = '';
     $('nav').innerHTML = '';
     $('stage').innerHTML = '<div class="card hero"><h1>' + esc(d.t || 'AI 产品经理作品页') + '</h1>' +
       '<p class="lead">这个人把一件事从头想到尾：判断该不该用 AI、拆开流程、用样本测出它怎么坏、知道它最可能死在哪。</p>' +
@@ -819,6 +839,48 @@
       '<div class="card mini"><p class="small">这一页由「AI 产品经理陪练」生成。</p></div>';
   }
 
+  /* 3-3 四块的参考材料：把用户当时真答的内容带出来，放输入框上面。
+     刻意不自动填进输入框——填好的东西他不会改，也不认。 */
+  function refFor33(k) {
+    var L = S.levels[k];
+    var out = [];
+    if (k === 'level1') {
+      (L.answers || []).forEach(function (a, i) {
+        if (!(a.reason || '').trim()) return;
+        out.push('需求' + (i + 1) + ' 你判「' + (a.choice === 'ai' ? '该用模型' : '该用规则') + '」：' + a.reason);
+      });
+      return out.slice(0, 2);
+    }
+    if (k === 'level2') {
+      (L.steps || []).forEach(function (st, i) {
+        if (!(st.text || '').trim()) return;
+        out.push('第' + (i + 1) + '步 ' + st.text + '（' + (st.who === 'model' ? '模型' : (st.who === 'rule' ? '规则' : '人')) + '）');
+      });
+      return out.slice(0, 3);
+    }
+    if (k === 'level3') {
+      (L.samples || []).forEach(function (sm, i) {
+        if (sm.label !== 'bad' || !(sm.input || '').trim()) return;
+        if (out.length) return;
+        out.push('第' + (i + 1) + '条：' + sm.input);
+        if ((sm.actual || '').trim()) out.push('它当时答成了：' + sm.actual);
+      });
+      return out;
+    }
+    (L.risks || []).forEach(function (r, i) {
+      if (!(r.when || '').trim()) return;
+      if (out.length >= 2) return;
+      out.push('你归的类：' + (r.cat || '未选') + '——' + r.when);
+    });
+    return out;
+  }
+  function refBox33(k) {
+    var refs = refFor33(k);
+    if (!refs.length) return '';
+    return '<div class="refbox"><b>你当时写的（参考用，别照抄）</b>' +
+      refs.map(function (r) { return '<div class="small">· ' + esc(r) + '</div>'; }).join('') +
+      '<div class="small dim">这一块要压成一句，不是把上面抄一遍。</div></div>';
+  }
   function renderL33() {
     var ready = artifactReady();
     var TITLES = ['我判断了什么需求值得做', '我怎么把它拆开、哪一格不交给模型',
@@ -874,6 +936,7 @@
         return '<div class="blkbox"><div class="btitle">' +
           (S.levels[k].done ? '<span class="okdot"></span>' : '<span class="nodot"></span>') + esc(TITLES[i]) + '</div>' +
           '<div class="small">' + (S.levels[k].done ? '证据：' + esc(S.levels[k].history.length) + ' 轮追问才过' : '这一关还没过') + '</div>' +
+          refBox33(k) +
           '<input class="in" id="blk' + i + '" placeholder="一句原话 + 一个数字/物件" value="' + esc(v) + '"></div>';
       }).join('') +
       '<button id="exp33" class="primary">导出成一段文字</button>' +
