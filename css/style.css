@@ -286,3 +286,16 @@ details.fail a{color:var(--accent);text-decoration:none}
   line-height: 1.7;
   color: #4a4f57;
 }
+
+/* 1-2 第三栏反例：浅橙底，一眼看出「这是让你别这么写」 */
+.antiNote {
+  margin: 12px 0 4px;
+  padding: 12px 14px;
+  background: #fdf5e8;
+  border-left: 3px solid #e0a33e;
+  border-radius: 4px;
+  font-size: 14px;
+  line-height: 1.75;
+  color: #4a4235;
+}
+.antiNote .small { margin-top: 8px; color: #7a6c53; font-size: 12px; }
