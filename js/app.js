@@ -1,0 +1,932 @@
+/* 主流程：全部页面。判定三档，轮次按关卡配置，断网走本地规则。 */
+(function () {
+  var LS_KEY = 'pm_coach_state_v1';
+  var $ = function (id) { return document.getElementById(id); };
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+
+  /* ---------- 状态 ---------- */
+  var DEFAULT = {
+    layer1: { p11: { thing: '', whom: '', why: '', prove: '' }, p12: { rows: [{ skill: '', talk: '' }, { skill: '', talk: '' }, { skill: '', talk: '' }] } },
+    levels: {
+      level1: { answers: [{ choice: '', reason: '' }, { choice: '', reason: '' }, { choice: '', reason: '' }], round: 0, history: [], pendingQ: '', passed: false, done: false },
+      level2: { steps: [{ text: '客户发来问题', who: 'human' }, { text: '', who: '' }, { text: '', who: '' }], round: 0, history: [], pendingQ: '', passed: false, done: false },
+      level3: { samples: [{ input: '', expect: '', label: 'good', actual: '' }, { input: '', expect: '', label: 'good', actual: '' }], round: 0, history: [], pendingQ: '', passed: false, done: false },
+      level4: { risks: [{ when: '', cat: '', loss: '', how: '' }, { when: '', cat: '', loss: '', how: '' }, { when: '', cat: '', loss: '', how: '' }], round: 0, history: [], pendingQ: '', passed: false, done: false }
+    },
+    layer3: { p31: { one: '', three: ['', '', ''] }, p32: { q: ['', '', ''] }, p33: { title: '', link: '' } },
+    log: []
+  };
+  var S = load();
+  function load() {
+    try {
+      var raw = localStorage.getItem(LS_KEY);
+      if (!raw) return JSON.parse(JSON.stringify(DEFAULT));
+      var d = JSON.parse(raw);
+      var m = JSON.parse(JSON.stringify(DEFAULT));
+      // 浅合并，容错
+      ['layer1', 'layers', 'layer3'].forEach(function (k) { if (d[k]) m[k] = d[k]; });
+      if (d.levels) Object.keys(m.levels).forEach(function (k) { if (d.levels[k]) m.levels[k] = d.levels[k]; });
+      if (Array.isArray(d.log)) m.log = d.log;
+      return m;
+    } catch (e) { return JSON.parse(JSON.stringify(DEFAULT)); }
+  }
+  function save() { try { localStorage.setItem(LS_KEY, JSON.stringify(S)); } catch (e) {} }
+
+  /* ---------- 导航 ---------- */
+  var STAGES = [
+    { id: '1-1', name: '认方向' }, { id: '1-2', name: '你的底牌' },
+    { id: '2-1', name: '该不该用 AI' }, { id: '2-2', name: '拆流程' },
+    { id: '2-3', name: '评测集' }, { id: '2-4', name: '失败预演' },
+    { id: '3-1', name: '简历怎么讲' }, { id: '3-2', name: '面试三问' }, { id: '3-3', name: '作品页' }
+  ];
+  var EXTRA = [{ id: 'jobs', name: '筛岗' }, { id: 'cost', name: '成本账' }, { id: 'fails', name: '失败案例库' }];
+
+  function stageDone(id) {
+    if (id === '1-1') { var e = checkL11(); return e.length === 0; }
+    if (id === '1-2') { var e2 = checkL12(); return e2.length === 0; }
+    if (id.indexOf('2-') === 0) { var L = S.levels['level' + id.slice(2)]; return !!(L && L.done); }
+    if (id === '3-1') return !!(S.layer3.p31.one && S.layer3.p31.one.length <= 80);
+    if (id === '3-2') return S.layer3.p32.q.every(function (q) { return (q || '').length >= 50; });
+    if (id === '3-3') return artifactReady() && !!(S.layer3.p33.title);
+    return false;
+  }
+  function progress() {
+    var done = STAGES.filter(function (s) { return stageDone(s.id); }).length;
+    return { done: done, total: STAGES.length, pct: Math.round(done / STAGES.length * 100) };
+  }
+
+  function renderNav(cur) {
+    var p = progress();
+    var main = STAGES.map(function (s) {
+      var cls = 'navstep' + (s.id === cur ? ' on' : '') + (stageDone(s.id) ? ' ok' : '');
+      return '<a class="' + cls + '" href="#' + s.id + '">' + esc(s.name) + '</a>';
+    }).join('');
+    var extra = EXTRA.map(function (s) {
+      return '<a class="navstep extra' + (s.id === cur ? ' on' : '') + '" href="#' + s.id + '">' + esc(s.name) + '</a>';
+    }).join('');
+    return '<nav class="topnav"><div class="navrow">' + main + '</div>' +
+      '<div class="navrow low">' + extra + '</div>' +
+      '<div class="bar"><i style="width:' + p.pct + '%"></i></div>' +
+      '<div class="pct">' + p.done + ' / ' + p.total + ' 步完成</div></nav>';
+  }
+
+  /* ---------- 工具 ---------- */
+  function hwFor(lv) { return RULES[lv.id].buildHw(S.levels[lv.id]); }
+  function convFor(lv) {
+    var h = S.levels[lv.id].history;
+    if (!h.length) return '（还没问过）';
+    return h.map(function (x, i) {
+      return '【第' + (i + 1) + '轮追问】' + x.q + '\n【他的回答】' + (x.a || '（没答）') + '\n【本轮判定】' + (x.verdict || '');
+    }).join('\n\n');
+  }
+  function sysFor(lv) {
+    var L = RULES[lv.id];
+    return L.system + '\n\n【作业原文】\n' + L.buildHw(S.levels[lv.id]) +
+      '\n\n【已发生的对话】\n' + convFor(lv) +
+      '\n\n【本轮位置】这是第 ' + (S.levels[lv.id].round + 1) + ' 轮（这一关最多 ' + L.maxRounds + ' 轮）。' +
+      (S.levels[lv.id].history.length >= 2 ? '\n注意：同一个点已经问过两次了，这一问必须换说法、落到具体例子或具体数字。' : '');
+  }
+  function normVerdict(v) {
+    v = String(v || '');
+    if (/reject/.test(v)) return 'reject';
+    if (/half|半/.test(v)) return 'half';
+    if (/fail|没|不|未/.test(v)) return 'fail';
+    if (/pass|接住/.test(v)) return 'pass';
+    return 'half';
+  }
+  function verdictCN(v) { return v === 'pass' ? '接住' : (v === 'half' ? '半接住' : '没接住'); }
+
+  /* ---------- 路由 ---------- */
+  function go() {
+    var id = (location.hash || '#home').slice(1);
+    if (id === 'home' || !id) return renderHome();
+    if (id === 'jobs') return renderJobs();
+    if (id === 'cost') return renderCost();
+    if (id === 'fails') return renderFails();
+    if (id === '1-1') return renderL11();
+    if (id === '1-2') return renderL12();
+    if (id.indexOf('2-') === 0) return renderLevel('level' + id.slice(2));
+    if (id === '3-1') return renderL31();
+    if (id === '3-2') return renderL32();
+    if (id === '3-3') return renderL33();
+    renderHome();
+  }
+  function shell(cur, inner) {
+    $('nav').innerHTML = renderNav(cur);
+    $('stage').innerHTML = inner;
+    window.scrollTo(0, 0);
+  }
+
+  /* ---------- 首页 ---------- */
+  function renderHome() {
+    var p = progress();
+    shell('home',
+      '<div class="card hero"><h1>AI 产品经理陪练</h1>' +
+      '<p class="lead">不教你看课，逼你把一件事想清楚。九步走完，你手上有四关的作业记录和一张能发给面试官的作品页。</p>' +
+      '<div class="pbar"><i style="width:' + p.pct + '%"></i></div>' +
+      '<p class="small">已经走完 ' + p.done + ' / ' + p.total + ' 步</p>' +
+      '<a class="primary btn" href="#' + nextStage() + '">' + (p.done ? '继续' : '开始') + '</a></div>' +
+      '<div class="grid3">' +
+      card3('第一层 · 认方向', '两页，先把「AI 产品经理到底干嘛」和「你手上有什么牌」理清。', '1-1', '约 30 分钟') +
+      card3('第二层 · 四关实战', '每关交一份作业，会被追问，答不上来就回去改。没被打回过的答案不算过。', '2-1', '约 2 天') +
+      card3('第三层 · 求职转化', '把前面的东西拼成简历一段、面试三问、一张作品页。', '3-1', '约 1 天') +
+      '</div>' +
+      '<div class="card"><h2>另外三个页面</h2><div class="links">' +
+      '<a href="#jobs">筛岗：14 条真实 JD 逐条卡在哪</a>' +
+      '<a href="#cost">成本账：一次调用多少钱、几秒</a>' +
+      '<a href="#fails">失败案例库：AI 产品真实的死法</a></div></div>');
+  }
+  function card3(t, d, id, time) {
+    return '<a class="card mini" href="#' + id + '"><h3>' + esc(t) + '</h3><p>' + esc(d) + '</p><span class="meta">' + esc(time) + '</span></a>';
+  }
+  function nextStage() {
+    for (var i = 0; i < STAGES.length; i++) if (!stageDone(STAGES[i].id)) return STAGES[i].id;
+    return '3-3';
+  }
+
+  /* ---------- 第一层 ---------- */
+
+  /* 第一层 1-1 过关规则：三句自检。本地算，不调模型。 */
+  function checkL11() {
+    var p = S.layer1.p11, errs = [];
+    if (!(p.thing || '').trim()) errs.push('第 1 句还空着：你想做什么东西。');
+    if (!(p.whom || '').trim()) errs.push('第 1 句还空着：给谁用。');
+    var why = (p.why || '').trim();
+    if (!why) errs.push('第 2 句还空着：你凭什么做得出来。');
+    else if (/(努力|喜欢|感兴趣|学习能力强|热爱)/.test(why))
+      errs.push('第 2 句写的是态度，不是经验。换成你做成过的一件具体小事。');
+    if (!(p.prove || '').trim()) errs.push('第 3 句还空着：做完能证明你会了哪件事。先随便写一句，后面能改。');
+    return errs;
+  }
+  /* 第一层 1-2 过关规则：产品经理 2026-12-07 定。
+     第二栏 ≥12 字、不许以「我/熟悉/了解/掌握」开头、不许是「做过+年限」；
+     第三栏 ≥20 字；三栏不许空。正则判不了语义的一律放行，宁可漏不可误杀。 */
+  function checkL12() {
+    var errs = [];
+    S.layer1.p12.rows.forEach(function (r, i) {
+      var n = i + 1;
+      var sk = (r.skill || '').trim(), tk = (r.talk || '').trim();
+      if (!sk) { errs.push('第 ' + n + ' 行还没填「证明了什么能力」。'); }
+      else {
+        if (sk.length < 12) errs.push('第 ' + n + ' 行能力栏太短，写清到底证明了什么。');
+        if (/^(我|熟悉|了解|掌握)/.test(sk))
+          errs.push('第 ' + n + ' 行是从「我」「熟悉」「了解」「掌握」开头的——那是自我介绍，不是能力。');
+        if (/(做过|做了|干了|负责过|参与过|担任)/.test(sk) && /(\d|[一二三四五六七八九十两]+)\s*年/.test(sk))
+          errs.push('第 ' + n + ' 行是「做过/负责过 + 年限」，简历上已经有了，换个说法讲能力。');
+      }
+      if (!tk) errs.push('第 ' + n + ' 行「面试时你会怎么讲」还空着。');
+      else if (tk.length < 20) errs.push('第 ' + n + ' 行面试那句话不到 20 字，说给不懂你行业的人听。');
+    });
+    return errs;
+  }
+
+  function renderL11() {
+    var p = S.layer1.p11;
+    setTimeout(function () {
+      ['thing', 'whom', 'why', 'prove'].forEach(function (k) {
+        var el = $('i_' + k);
+        if (el) el.oninput = function () { p[k] = el.value; save(); };
+      });
+      if ($('b11')) $('b11').onclick = function () {
+        var errs = checkL11();
+        $('e11').innerHTML = errsHTML(errs);
+        save();
+        if (!errs.length) location.hash = '#1-2';
+      };
+    }, 0);
+    var body = (window.CONTENT && window.CONTENT.bodies && window.CONTENT.bodies.l11) || '';
+    return shellWrap('1-1', '<div class="card"><h2>第一层 1-1 · 动手之前，先想明白四件事</h2>' +
+      bodyMd('l11') +
+      '<div class="actpad"><p class="actitle">这一层的过关动作：三句话，写给你自己看</p>' +
+      '<p class="brief">不评分、不追问，只要求你真写出来。三句后面都要用到。</p>' +
+      '<p class="label">1. 我想做的东西是</p>' +
+      '<input class="in" id="i_thing" placeholder="做成什么东西" value="' + esc(p.thing) + '">' +
+      '<input class="in" id="i_whom" placeholder="给谁用（写成「给谁 + 解决什么麻烦」）" value="' + esc(p.whom) + '">' +
+      '<p class="small">格式：给谁 + 解决什么麻烦。例如（示例）：给社区团购的团长 + 每天自动对 200 单账。只是例子，写你自己的。</p>' +
+      '<p class="label">2. 我凭什么做得出来</p>' +
+      '<textarea id="i_why" class="big" placeholder="必须是已经有过的一个真实经验，不许写「我很努力」">' + esc(p.why) + '</textarea>' +
+      '<p class="label">3. 我做出来以后，能证明我会了哪件事</p>' +
+      '<input class="in" id="i_prove" placeholder="这一句会变成作品页的标题，先随便写一句，后面能改" value="' + esc(p.prove) + '">' +
+      '<div id="e11" class="errbox"></div>' +
+      '<button id="b11" class="primary">' + (stageDone('1-1') ? '已过 · 再改也行' : '写完了，过关') + '</button>' +
+      '</div></div>');
+  }
+
+  function renderL12() {
+    var p = S.layer1.p12;
+    var names = ['芯片模拟版图设计', 'AI 产品销售', 'Temu 全托管创业一年'];
+    var hints = ['在「错一个就废」的场景里待得住 → 对应 AI 产品的「错了代价高」',
+      '懂客户怎么想、怎么被说服 → 对应「需求从哪来」',
+      '从 0 跑通过一门生意 → 对应「成本、量、转化」'];
+    setTimeout(function () {
+      document.querySelectorAll('.in').forEach(function (el) {
+        el.oninput = function () { p.rows[+el.dataset.i][el.dataset.f] = el.value; save(); };
+      });
+      if ($('b12')) $('b12').onclick = function () {
+        var errs = checkL12();
+        $('e12').innerHTML = errsHTML(errs);
+        save();
+        if (!errs.length) location.hash = '#2-1';
+      };
+    }, 0);
+    return shellWrap('1-2', '<div class="card"><h2>第一层 1-2 · 你的底牌是什么</h2>' + bodyMd('l12') +
+      '<div class="actpad"><p class="actitle">这一层的过关动作：三行，一行一行翻</p>' +
+      '<p class="brief">每行填两栏：这段经历证明了什么能力、面试时你会怎么讲。填完第三层自动带出，不用再写一遍。</p>' +
+      names.map(function (n, i) {
+        var r = p.rows[i] || { skill: '', talk: '' };
+        return '<div class="rowbox"><div class="rname">' + esc(n) + '</div>' +
+          '<div class="hintline">' + esc(hints[i]) + '</div>' +
+          '<p class="label">这段经历证明了什么能力</p>' +
+          '<input class="in" data-i="' + i + '" data-f="skill" placeholder="写能力，不写岗位（例：在错一个就废的场景里待过，习惯先想清楚错在哪）" value="' + esc(r.skill) + '">' +
+          '<p class="label">面试时你会怎么讲（一句话）</p>' +
+          '<input class="in" data-i="' + i + '" data-f="talk" placeholder="说给一个不懂你行业的人听" value="' + esc(r.talk) + '">' +
+          '</div>';
+      }).join('') +
+      '<div id="e12" class="errbox"></div>' +
+      '<button id="b12" class="primary">' + (stageDone('1-2') ? '已过 · 再改也行' : '填完了，过关') + '</button>' +
+      '</div></div>');
+  }
+
+  /* ---------- 第二层：四种表单 ---------- */
+  function renderLevel(id) {
+    var L = RULES[id], st = S.levels[id];
+    if (!L || !st) return renderHome();
+    var cur = id.replace('level', '2-');
+    var body;
+    if (st.done) body = doneView(L, st);
+    else if (st.phase === 'ask') body = askView(L, st);
+    else if (st.phase === 'verdict') body = verdictView(L, st);
+    else if (st.phase === 'busy') body = '<div class="card"><div class="loading">' + esc(st.busyMsg || '正在想…') + '</div></div>';
+    else body = '<div class="card">' + formView(L, st) + '</div>';
+    shell(cur, '<h2 class="lh">' + esc(L.title) + '</h2><p class="sub2">' + esc(L.brief) + '</p>' + body +
+      (st.history.length ? historyView(st) : ''));
+  }
+
+  /* 讲解正文：默认展开，用户可收起；四关都有 */
+  function bodyMd(kind) {
+    var C = window.CONTENT || {};
+    var t = (C.bodies || {})[kind] || '';
+    if (!t) return '';
+    return '<details class="teach" open><summary>先看这一关在讲什么（' +
+      Math.round(t.replace(/\s/g, '').length) + ' 字）</summary><div class="md">' + md(t) + '</div></details>';
+  }
+  /* 极简 markdown：**粗体**、行首有序/无序列表、空行分段、--- 分隔 */
+  function md(src) {
+    var lines = String(src).split('\n'), out = [], list = null;
+    function closeList() { if (list) { out.push('</' + list + '>'); list = null; } }
+    lines.forEach(function (ln) {
+      var t = ln.trim();
+      if (!t) { closeList(); out.push('<p class="gap"></p>'); return; }
+      if (/^-{3,}$/.test(t)) { closeList(); out.push('<hr>'); return; }
+      var m;
+      if ((m = t.match(/^(\d+)\.\s+(.*)$/))) {
+        if (list !== 'ol') { closeList(); out.push('<ol>'); list = 'ol'; }
+        out.push('<li>' + inline(m[2]) + '</li>'); return;
+      }
+      if ((m = t.match(/^[-*]\s+(.*)$/))) {
+        if (list !== 'ul') { closeList(); out.push('<ul>'); list = 'ul'; }
+        out.push('<li>' + inline(m[1]) + '</li>'); return;
+      }
+      closeList();
+      out.push('<p>' + inline(t) + '</p>');
+    });
+    closeList();
+    return out.join('');
+  }
+  function inline(s) {
+    s = esc(s);
+    s = s.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+    return s;
+  }
+
+  function formView(L, st) {
+    if (L.formType === 'judge') return formJudge(L, st);
+    if (L.formType === 'steps') return formSteps(L, st);
+    if (L.formType === 'samples') return formSamples(L, st);
+    if (L.formType === 'risks') return formRisks(L, st);
+    return '';
+  }
+
+  function formJudge(L, st) {
+    var h = L.tasks.map(function (t, i) {
+      var a = st.answers[i];
+      return '<div class="task"><div class="task-text"><b>需求 ' + (i + 1) + '</b>' + esc(t.text) + '</div>' +
+        '<div class="pick">' +
+        '<button class="opt' + (a.choice === 'ai' ? ' on' : '') + '" data-i="' + i + '" data-c="ai">用 AI</button>' +
+        '<button class="opt' + (a.choice === 'rule' ? ' on' : '') + '" data-i="' + i + '" data-c="rule">用规则</button>' +
+        '</div>' +
+        '<textarea class="reason" data-i="' + i + '" placeholder="为什么？说清理由，不要只写结论">' + esc(a.reason) + '</textarea></div>';
+    }).join('');
+    setTimeout(bindJudge, 0);
+    return '<h2>' + esc(L.title) + '</h2>' + bodyMd('level1') + '<div class="card actpad">' +
+      '<p class="actitle">这一关要你交的东西</p><p class="brief">' + esc(L.brief) + '</p>' + h +
+      '<div id="errs" class="errbox">' + errsHTML(st.errs) + '</div>' +
+      '<button id="submit" class="primary">交作业</button></div>';
+  }
+  function bindJudge() {
+    var st = S.levels.level1;
+    document.querySelectorAll('.opt').forEach(function (b) {
+      b.onclick = function () {
+        var i = +b.dataset.i;
+        st.answers[i].choice = b.dataset.c; save();
+        document.querySelectorAll('.opt[data-i="' + i + '"]').forEach(function (o) {
+          o.classList.toggle('on', o.dataset.c === b.dataset.c);
+        });
+      };
+    });
+    document.querySelectorAll('.reason').forEach(function (t) {
+      t.oninput = function () { st.answers[+t.dataset.i].reason = t.value; save(); };
+    });
+    if ($('submit')) $('submit').onclick = function () { submitLevel('level1'); };
+  }
+
+  function formSteps(L, st) {
+    var h = st.steps.map(function (s, i) {
+      return '<div class="stepbox"><span class="num">' + (i + 1) + '</span>' +
+        '<input class="sin" data-i="' + i + '" placeholder="这一步做什么" value="' + esc(s.text) + '">' +
+        '<select class="swho" data-i="' + i + '">' +
+        ['', 'human', 'model', 'rule'].map(function (w) {
+          var t = w === '' ? '谁做？' : (w === 'human' ? '人' : (w === 'model' ? '模型' : '规则'));
+          return '<option value="' + w + '"' + (s.who === w ? ' selected' : '') + '>' + t + '</option>';
+        }).join('') + '</select>' +
+        (st.steps.length > 1 ? '<button class="delx" data-del="' + i + '">×</button>' : '') + '</div>';
+    }).join('');
+    setTimeout(bindSteps, 0);
+    return '<h2>' + esc(L.title) + '</h2>' + bodyMd('level2') + '<div class="card actpad">' +
+      '<p class="actitle">这一关要你交的东西</p><p class="brief">' + esc(L.brief) + '</p>' + h +
+      '<button id="addstep" class="secondary">加一步</button>' +
+      '<details class="fold"><summary>先把表拆完，再点这里看</summary>' +
+      '<p class="small">例：客户发来问题（人）→ 判断属于哪类（规则）→ 生成回复（模型）→ 售前确认后发出（人）。<br>一句话：表是你的，工具（Dify 或 Coze，或直接让 AI 帮你写）是别人的。</p></details>' +
+      '<div id="errs" class="errbox">' + errsHTML(st.errs) + '</div>' +
+      '<button id="submit" class="primary">交作业</button></div>';
+  }
+  function bindSteps() {
+    var st = S.levels.level2;
+    document.querySelectorAll('.sin').forEach(function (el) {
+      el.oninput = function () { st.steps[+el.dataset.i].text = el.value; save(); };
+    });
+    document.querySelectorAll('.swho').forEach(function (el) {
+      el.onchange = function () { st.steps[+el.dataset.i].who = el.value; save(); };
+    });
+    document.querySelectorAll('[data-del]').forEach(function (b) {
+      b.onclick = function () { st.steps.splice(+b.dataset.del, 1); save(); renderLevel('level2'); };
+    });
+    if ($('addstep')) $('addstep').onclick = function () { st.steps.push({ text: '', who: '' }); save(); renderLevel('level2'); };
+    if ($('submit')) $('submit').onclick = function () { submitLevel('level2'); };
+  }
+
+  function formSamples(L, st) {
+    var h = st.samples.map(function (s, i) {
+      return '<div class="samplebox"><div class="shead"><span class="num">' + (i + 1) + '</span>' +
+        '<button class="lbl' + (s.label === 'good' ? ' good' : '') + '" data-l="good" data-i="' + i + '">对</button>' +
+        '<button class="lbl' + (s.label === 'bad' ? ' bad' : '') + '" data-l="bad" data-i="' + i + '">错</button>' +
+        (st.samples.length > 2 ? '<button class="delx" data-del="' + i + '">×</button>' : '') + '</div>' +
+        '<input class="in" data-i="' + i + '" data-f="input" placeholder="用户会怎么问（输入）" value="' + esc(s.input) + '">' +
+        '<input class="in" data-i="' + i + '" data-f="expect" placeholder="你认为的正确回答（期望）" value="' + esc(s.expect) + '">' +
+        (s.label === 'bad' ? '<input class="in badin" data-i="' + i + '" data-f="actual" placeholder="它实际答成了什么——写它的原话" value="' + esc(s.actual) + '">' : '') +
+        '</div>';
+    }).join('');
+    setTimeout(bindSamples, 0);
+    return '<h2>' + esc(L.title) + '</h2>' + bodyMd('level3') + '<div class="card actpad">' +
+      '<p class="actitle">这一关要你交的东西</p><p class="brief">' + esc(L.brief) + '</p>' + h +
+      '<button id="addsample" class="secondary">加一条样本</button>' +
+      '<div id="errs" class="errbox">' + errsHTML(st.errs) + '</div>' +
+      '<button id="submit" class="primary">交作业</button></div>';
+  }
+  function bindSamples() {
+    var st = S.levels.level3;
+    document.querySelectorAll('.lbl').forEach(function (b) {
+      b.onclick = function () { st.samples[+b.dataset.i].label = b.dataset.l; save(); renderLevel('level3'); };
+    });
+    document.querySelectorAll('.in').forEach(function (el) {
+      el.oninput = function () { st.samples[+el.dataset.i][el.dataset.f] = el.value; save(); };
+    });
+    document.querySelectorAll('[data-del]').forEach(function (b) {
+      b.onclick = function () { st.samples.splice(+b.dataset.del, 1); save(); renderLevel('level3'); };
+    });
+    if ($('addsample')) $('addsample').onclick = function () { st.samples.push({ input: '', expect: '', label: 'good', actual: '' }); save(); renderLevel('level3'); };
+    if ($('submit')) $('submit').onclick = function () { submitLevel('level3'); };
+  }
+
+  function formRisks(L, st) {
+    var h = st.risks.map(function (r, i) {
+      return '<div class="riskbox"><div class="shead"><span class="num">' + (i + 1) + '</span></div>' +
+        '<input class="in" data-i="' + i + '" data-f="when" placeholder="什么情况下会坏" value="' + esc(r.when) + '">' +
+        '<select class="swho" data-i="' + i + '"><option value="">归为哪一类？</option>' +
+        L.categories.map(function (c) { return '<option value="' + c + '"' + (r.cat === c ? ' selected' : '') + '>' + c + '</option>'; }).join('') +
+        '</select>' +
+        '<input class="in" data-i="' + i + '" data-f="loss" placeholder="用户损失什么" value="' + esc(r.loss) + '">' +
+        '<input class="in" data-i="' + i + '" data-f="how" placeholder="你怎么知道它坏了（看哪个数、谁来看）" value="' + esc(r.how) + '">' +
+        '</div>';
+    }).join('');
+    setTimeout(bindRisks, 0);
+    return '<h2>' + esc(L.title) + '</h2>' + bodyMd('level4') + '<div class="card actpad">' +
+      '<p class="actitle">这一关要你交的东西</p><p class="brief">' + esc(L.brief) + '</p>' + h +
+      '<details class="fold"><summary>八类归因怎么认（点开看）</summary><p class="small">' +
+      '模型：换了模型就变了 / Prompt：改一句提示词就好 / 知识库：答案是查来的但查错了 / 上下文：前面聊的它忘了 / ' +
+      '路由：该走这条路却走了那条 / 工具：调外部接口出错 / 数据：训练或统计的数本身错 / 业务规则：规则本身定错了。</p></details>' +
+      '<div id="errs" class="errbox">' + errsHTML(st.errs) + '</div>' +
+      '<button id="submit" class="primary">交作业</button></div>';
+  }
+  function bindRisks() {
+    var st = S.levels.level4;
+    document.querySelectorAll('.in').forEach(function (el) {
+      el.oninput = function () { st.risks[+el.dataset.i][el.dataset.f] = el.value; save(); };
+    });
+    document.querySelectorAll('.swho').forEach(function (el) {
+      el.onchange = function () { st.risks[+el.dataset.i].cat = el.value; save(); };
+    });
+    if ($('submit')) $('submit').onclick = function () { submitLevel('level4'); };
+  }
+
+  function warnHTML(list) {
+    if (!list || !list.length) return '';
+    return '<div class="errbox warnbox">' + list.map(function (x) { return '<div>· ' + esc(x) + '</div>'; }).join('') + '</div>';
+  }
+  function errsHTML(errs) {
+    if (!errs || !errs.length) return '';
+    return errs.map(function (e) { return '<div class="err">' + esc(e) + '</div>'; }).join('');
+  }
+
+  /* ---------- 追问 / 判定 ---------- */
+  function submitLevel(id) {
+    var L = RULES[id], st = S.levels[id];
+    var errs = L.precheck(id === 'level1' ? S.levels.level1 : (id === 'level2' ? S.levels.level2 : (id === 'level3' ? S.levels.level3 : S.levels.level4)));
+    st.errs = errs;
+    save();
+    if (errs.length) { renderLevel(id); return; }
+    st.round = 1; st.phase = 'busy'; st.busyMsg = '正在想该问你什么…'; st.errs = [];
+    renderLevel(id);
+    window.API.ask(sysForOf(id), '请按规则给出这一轮的追问。').then(function (res) {
+      if (res && !res._failed && (res.ask || res.question)) {
+        st.pendingQ = res.ask || res.question;
+        st.offline = false;
+      } else {
+        st.pendingQ = localQuestion(L, st);
+        st.offline = true;
+      }
+      st.phase = 'ask'; save(); renderLevel(id);
+    });
+  }
+  function sysForOf(id) {
+    var L = RULES[id];
+    return L.system + '\n\n【作业原文】\n' + L.buildHw(S.levels[id]) +
+      '\n\n【已发生的对话】\n' + convFor({ id: id }) +
+      '\n\n【本轮位置】这是第 ' + (S.levels[id].round) + ' 轮（这一关最多 ' + L.maxRounds + ' 轮）。';
+  }
+  function localQuestion(L, st) {
+    if (L.formType === 'judge') {
+      var ai = st.answers.findIndex(function (a) { return a.choice === 'ai'; });
+      if (ai < 0) ai = 0;
+      var q = (st.answers[ai].reason || '').slice(0, 30) || '这个判断';
+      return '你说「' + q + '」——那它答错一次，具体会让谁损失什么？这笔损失最后算在谁头上？';
+    }
+    if (L.formType === 'steps') {
+      var m = st.steps.findIndex(function (s) { return s.who === 'model'; });
+      return '第 ' + (m + 1) + ' 步你交给了模型。它超时 10 秒没回，这时候用户屏幕上是什么？谁在等他？';
+    }
+    if (L.formType === 'samples') {
+      var bad = st.samples.findIndex(function (s) { return s.label === 'bad'; });
+      return '你标成错的那条（第 ' + (bad + 1) + ' 条）——错的时候它嘴里出来的是哪句话？用户屏幕上看到的是哪几个字？';
+    }
+    return '你说这一列能发现它坏了——上线以后你每天看哪个数？到多少算不对？谁来看？';
+  }
+
+  function askView(L, st) {
+    setTimeout(function () {
+      if ($('send')) $('send').onclick = function () { replyLevel(L.id); };
+    }, 0);
+    return '<div class="card"><h2>有人问你一句</h2>' +
+      (st.offline ? '<div class="hint">网络没连上，这题是本地规则问的，会比正常粗一些。</div>' : '') +
+      '<div class="quote">' + esc(st.pendingQ) + '</div>' +
+      '<textarea id="reply" class="big" placeholder="老实答，答不上来就说答不上来"></textarea>' +
+      '<button id="send" class="primary">回答</button>' +
+      '<div class="meter">第 ' + st.round + ' / ' + L.maxRounds + ' 轮</div></div>';
+  }
+  function replyLevel(id) {
+    var L = RULES[id], st = S.levels[id];
+    var text = ($('reply').value || '').trim();
+    if (!text) { $('reply').focus(); return; }
+    st.history.push({ q: st.pendingQ, a: text, verdict: '' });
+    st.phase = 'busy'; st.busyMsg = '正在读你的回答…'; save(); renderLevel(id);
+    window.API.ask(sysForOf(id), '他刚回答完，请判定，并给出下一问。').then(function (res) {
+      var v, evidence, ask, missing, offline = false;
+      if (res && !res._failed && res.verdict) {
+        v = normVerdict(res.verdict); evidence = res.evidence || ''; ask = res.ask || res.question || ''; missing = res.missing || '';
+      } else {
+        var fb = L.fallback(id === 'level1' ? S.levels.level1 : (id === 'level2' ? S.levels.level2 : (id === 'level3' ? S.levels.level3 : S.levels.level4)), st.round, text);
+        v = fb.verdict; missing = fb.missing; evidence = ''; ask = ''; offline = true;
+      }
+      var h = st.history[st.history.length - 1];
+      h.verdict = v; h.missing = missing; h.ask = ask; h.offline = offline;
+      if (v === 'pass') {
+        st.done = true; st.passed = true; st.phase = 'done';
+        logIt(id, 'pass', st.round);
+      } else if (st.round >= L.maxRounds || v === 'reject') {
+        st.phase = 'verdict'; st.bust = true;
+        logIt(id, 'fail', st.round);
+      } else {
+        st.round++; st.phase = 'verdict';
+      }
+      save(); renderLevel(id);
+    });
+  }
+
+  function verdictView(L, st) {
+    var h = st.history[st.history.length - 1];
+    var v = h ? h.verdict : 'half';
+    var reject = v === 'reject' || st.round >= L.maxRounds;
+    var color = v === 'pass' ? 'good' : (v === 'half' ? 'warn' : 'bad');
+    setTimeout(function () {
+      if ($('nextq')) $('nextq').onclick = function () {
+        st.phase = 'busy'; st.busyMsg = '正在想下一问…'; save(); renderLevel(L.id);
+        window.API.ask(sysForOf(L.id), '请给出下一问。').then(function (r) {
+          if (r && !r._failed && (r.ask || r.question)) { st.pendingQ = r.ask || r.question; st.offline = false; }
+          else { st.pendingQ = localQuestion(L, st); st.offline = true; }
+          st.phase = 'ask'; save(); renderLevel(L.id);
+        });
+      };
+      if ($('redo')) $('redo').onclick = function () { redoLevel(L.id); };
+      if ($('tonext')) $('tonext').onclick = function () { location.hash = '#' + nextAfter(L.id); };
+    }, 0);
+    return '<div class="card"><h2>判定</h2>' +
+      '<div class="verdict ' + color + '">' + esc(verdictCN(v)) + '</div>' +
+      (h && h.missing ? '<div class="missing">' + esc(h.missing) + '</div>' : '') +
+      (h && h.offline ? '<div class="meter">网络没连上，这条判定是本地规则给的，可能比正常更粗。</div>' : '') +
+      (reject ? '<div class="hint big-hint">' + esc(L.stuckHint) + '</div>' +
+        '<button id="redo" class="primary">重做这一关</button>'
+        : '<button id="nextq" class="primary">继续</button>') +
+      '</div>';
+  }
+  function doneView(L, st) {
+    setTimeout(function () {
+      if ($('tonext')) $('tonext').onclick = function () { location.hash = '#' + nextAfter(L.id); };
+      if ($('redo')) $('redo').onclick = function () { redoLevel(L.id); };
+    }, 0);
+    return '<div class="card done"><h2>' + esc(L.nav) + ' 通过</h2>' +
+      '<p>你交了作业，被追问 ' + st.history.length + ' 轮才过。没被问住过的答案，不算过关——这正是这关要的东西。</p>' +
+      '<div class="artifact"><b>你的产出</b><pre>' + esc(L.buildHw(S.levels[L.id])) + '</pre></div>' +
+      (L.stuckHint ? '<div class="small tipbox">这关的卡点，记住这一句：' + esc(L.stuckHint) + '</div>' : '') +
+      '<button id="tonext" class="primary">下一关</button>' +
+      '<button id="redo" class="secondary">重做这一关</button></div>';
+  }
+  function historyView(st) {
+    var items = st.history.map(function (h, i) {
+      return '<div class="hitem"><span class="hq">第' + (i + 1) + '轮</span>' +
+        '<div class="hqa">问：' + esc(h.q) + '</div><div class="hqa">答：' + esc(h.a) + '</div>' +
+        (h.verdict ? '<div class="hv ' + (h.verdict === 'pass' ? 'good' : (h.verdict === 'half' ? 'warn' : 'bad')) + '">' + esc(verdictCN(h.verdict)) + '</div>' : '') +
+        '</div>';
+    }).join('');
+    return '<details class="fold hist"><summary>看看前面的追问记录（' + st.history.length + ' 轮）</summary>' + items + '</details>';
+  }
+  function redoLevel(id) {
+    var st = S.levels[id];
+    st.round = 0; st.history = []; st.pendingQ = ''; st.phase = ''; st.done = false; st.passed = false; st.errs = [];
+    save(); renderLevel(id);
+  }
+  function nextAfter(id) {
+    var i = STAGES.findIndex(function (s) { return s.id === id.replace('level', '2-'); });
+    return i >= 0 && i + 1 < STAGES.length ? STAGES[i + 1].id : '3-3';
+  }
+
+  function logIt(level, kind, round) {
+    S.log.push({ level: level, kind: kind, round: round, at: new Date().toISOString() });
+    save();
+  }
+
+  /* ---------- 第三层 ---------- */
+  function artifactReady() {
+    return ['level1', 'level2', 'level3', 'level4'].every(function (k) { return S.levels[k].done; });
+  }
+  var L3Q = [
+    ['你有没有发现过一个别人没注意到的用户问题？', '不是「我发现大家都要退货」，而是「我发现定制品退货这一条，客服自己也说不清」'],
+    ['你有没有在信息不充分时，独立做过一个产品判断？', '我说这个功能不用 AI，因为答案能提前写出来——当时没人同意，我拿了 20 条样本证明'],
+    ['你有没有因为真实证据，推翻过自己原来的方案？', '我原以为它会答错在语气，20 条跑完发现它错在分不清商品类型']
+  ];
+
+  function l31Errs(p) {
+    var e = [];
+    if (!p.one) e.push('一句话版本还空着。');
+    else {
+      if (p.one.length > 80) e.push('一句话版本 ' + p.one.length + ' 字，超过 80，简历项目栏放不下。');
+      if (!/(做|搭|写|测|跑|拆|定|改|上线|交|判|拆|设计)/.test(p.one)) e.push('一句话版本里没看到具体产出，说清你到底做了个什么。');
+    }
+    var three = p.three.filter(Boolean);
+    three.forEach(function (t, i) {
+      if (t.length > 60) e.push('第 ' + (i + 1) + ' 句 ' + t.length + ' 字，超过 60。');
+    });
+    for (var i = 0; i < three.length; i++) for (var j = i + 1; j < three.length; j++) {
+      if (three[i] && three[i] === three[j]) e.push('第 ' + (i + 1) + ' 句和第 ' + (j + 1) + ' 句一模一样。');
+    }
+    return e;
+  }
+  function l31Warn(p) {
+    var all = [p.one].concat(p.three).join('');
+    return /(学习了|了解了|熟悉了|掌握了|效果很好)/.test(all)
+      ? ['里面有「学习了 / 了解了 / 熟悉了 / 掌握了 / 效果很好」这类词。不算不过，但面试官听了会打折扣，能换成具体的事就换。'] : [];
+  }
+
+  function renderL31() {
+    var p = S.layer3.p31;
+    var rows = S.layer1.p12.rows.map(function (r, i) {
+      return ['芯片模拟版图设计', 'AI 产品销售', 'Temu 全托管创业一年'][i] + '：' + (r.talk || '（还没填，回第一层 1-2）');
+    });
+    var ev = ['level1', 'level2', 'level3', 'level4'].map(function (k, i) {
+      return ['关 1 能力边界', '关 2 拆流程', '关 3 评测集', '关 4 失败预演'][i] + '：' +
+        (S.levels[k].done ? '已过（' + S.levels[k].history.length + ' 轮追问）' : '还没过');
+    });
+    setTimeout(function () {
+      ['one', 't0', 't1', 't2'].forEach(function (id) {
+        var el = $(id); if (!el) return;
+        el.oninput = function () {
+          if (id === 'one') p.one = el.value;
+          else p.three[+id.slice(1)] = el.value;
+          save();
+        };
+      });
+      if ($('b31')) $('b31').onclick = function () {
+        var e = l31Errs(p); $('e31').innerHTML = errsHTML(e) + warnHTML(l31Warn(p));
+        p.ok = e.length === 0; save();
+      };
+      if ($('copy31')) $('copy31').onclick = function () {
+        var t = p.one + '\n' + [1, 2, 3].filter(function (n) { return (p.three[n - 1] || '').trim(); })
+          .map(function (n) { return n + '. ' + p.three[n - 1]; }).join('\n');
+        if (navigator.clipboard) navigator.clipboard.writeText(t);
+        $('copy31').textContent = '已复制，直接粘';
+      };
+    }, 0);
+    return shellWrap('3-1', '<div class="card"><h2>第三层 3-1 · 简历怎么讲</h2>' +
+      '<p class="brief">把前面填的东西拼成简历上能写的一段。原料是自动带出来的，不用再填一遍。</p>' +
+      '<div class="srcbox"><b>你的三段经历（来自第一层 1-2）</b>' +
+      rows.map(function (r) { return '<div class="small">· ' + esc(r) + '</div>'; }).join('') +
+      '<b>四关成果</b>' + ev.map(function (r) { return '<div class="small">· ' + esc(r) + '</div>'; }).join('') + '</div>' +
+      '<p class="label">1. 一句话版本（≤80 字，简历项目栏用）</p>' +
+      '<textarea id="one" class="big" placeholder="做了什么 + 结果是什么，一句话">' + esc(p.one) + '</textarea>' +
+      '<div class="cnt" id="c_one">' + (p.one || '').length + ' / 80</div>' +
+      '<p class="label">2. 三句话版本（每句 ≤60 字，面试自我介绍用）</p>' +
+      [0, 1, 2].map(function (i) {
+        return '<input class="in" id="t' + i + '" placeholder="第 ' + (i + 1) + ' 句：一句一个物件" value="' + esc(p.three[i] || '') + '">';
+      }).join('') +
+      '<div class="rules">写作规则：不说「学习了」「了解了」，只说做了什么、结果是什么；每句必须有一个具体物件（一个功能、一个数字、一个决定）；允许写「还没解决」，不许写「效果很好」。</div>' +
+      '<div id="e31">' + (p.ok ? '' : '') + '</div>' +
+      '<button id="b31" class="primary">' + (stageDone('3-1') ? '已过 · 再检查一次' : '检查一下') + '</button>' +
+      '<button id="copy31" class="secondary">复制这段话</button></div>');
+  }
+
+  function l32Errs(p) {
+    var e = [];
+    p.q.forEach(function (q, i) {
+      if (!q) { e.push('第 ' + (i + 1) + ' 问还空着。'); return; }
+      if (q.length < 50) e.push('第 ' + (i + 1) + ' 问 ' + q.length + ' 字，不到 50。');
+      if (/(我觉得|大概|应该)/.test(q) && !/[0-9]/.test(q)) e.push('第 ' + (i + 1) + ' 问里有「我觉得／大概／应该」，但没数字，补一个具体物件。');
+    });
+    return e;
+  }
+
+  function renderL32() {
+    var p = S.layer3.p32;
+    setTimeout(function () {
+      [0, 1, 2].forEach(function (i) {
+        var el = $('q' + i); if (!el) return;
+        el.oninput = function () { p.q[i] = el.value; save(); };
+      });
+      if ($('b32')) $('b32').onclick = function () {
+        var e = l32Errs(p); $('e32').innerHTML = errsHTML(e); p.ok = e.length === 0; save();
+      };
+    }, 0);
+    return shellWrap('3-2', '<div class="card"><h2>第三层 3-2 · 面试三问</h2>' +
+      '<p class="brief">这三问最像真面试官，先把答案预备好，别到时候现编。每题下面那行是「怎么答才算具体」，不是答案。</p>' +
+      L3Q.map(function (q, i) {
+        return '<div class="qbox"><div class="qtitle">' + (i + 1) + '. ' + esc(q[0]) + '</div>' +
+          '<div class="qeg">' + esc(q[1]) + '</div>' +
+          '<textarea id="q' + i + '" class="big" placeholder="写你自己的，别抄上面那行">' + esc(p.q[i] || '') + '</textarea>' +
+          '<div class="cnt">' + (p.q[i] || '').length + ' / 50</div></div>';
+      }).join('') +
+      '<div id="e32"></div><button id="b32" class="primary">检查一下</button></div>');
+  }
+
+  function renderL33() {
+    var ready = artifactReady();
+    var TITLES = ['我判断了什么需求值得做', '我怎么把它拆开、哪一格不交给模型',
+      '我用样本测出了它怎么坏', '我知道它最可能死在哪、我怎么发现'];
+    var keys = ['level1', 'level2', 'level3', 'level4'];
+    var pb = S.layer3.p33.blocks || [];
+    var missing = keys.map(function (k, i) { return S.levels[k].done ? '' : '关 ' + (i + 1); }).filter(Boolean);
+    setTimeout(function () {
+      ['t33', 'l33'].forEach(function (id) {
+        var el = $(id); if (!el) return;
+        el.oninput = function () { S.layer3.p33[id === 't33' ? 'title' : 'link'] = el.value; save(); };
+      });
+      [0, 1, 2, 3].forEach(function (i) {
+        var el = $('blk' + i); if (!el) return;
+        el.oninput = function () {
+          S.layer3.p33.blocks = S.layer3.p33.blocks || [];
+          S.layer3.p33.blocks[i] = S.layer3.p33.blocks[i] || {};
+          S.layer3.p33.blocks[i].text = el.value; save();
+        };
+      });
+      if ($('exp33')) $('exp33').onclick = exportText;
+    }, 0);
+    var allFilled = keys.every(function (k, i) { return S.levels[k].done && (pb[i] && (pb[i].text || '').trim()); });
+    return shellWrap('3-3', '<div class="card"><h2>第三层 3-3 · 作品页</h2>' +
+      '<p class="brief">这一页是整站的终点。四块都有内容、附上成品链接，就能发给面试官了。</p>' +
+      (ready ? '<div class="okbar">四关都过了。把四块各写一句，就是能发出去的页面。</div>'
+        : '<div class="warnbar">还差：' + missing.join('、') + '。先把四关跑完，这一页才算真东西——现在也能填，但先别发给人看。</div>') +
+      '<p class="label">标题（发给面试官第一眼看到的）</p>' +
+      '<input class="in" id="t33" placeholder="默认用简历里那句" value="' + esc(S.layer3.p33.title || S.layer3.p31.one || '') + '">' +
+      '<p class="label">成品链接（你做的那个能跑的东西）</p>' +
+      '<input class="in" id="l33" placeholder="https://…（还没做出来就空着，页面会标「未附」）" value="' + esc(S.layer3.p33.link) + '">' +
+      keys.map(function (k, i) {
+        var v = (pb[i] && pb[i].text) || '';
+        return '<div class="blkbox"><div class="btitle">' +
+          (S.levels[k].done ? '<span class="okdot"></span>' : '<span class="nodot"></span>') + esc(TITLES[i]) + '</div>' +
+          '<div class="small">' + (S.levels[k].done ? '证据：' + esc(S.levels[k].history.length) + ' 轮追问才过' : '这一关还没过') + '</div>' +
+          '<input class="in" id="blk' + i + '" placeholder="一句原话 + 一个数字/物件" value="' + esc(v) + '"></div>';
+      }).join('') +
+      '<button id="exp33" class="primary">导出成一段文字</button>' +
+      '<p class="small">' + (allFilled && S.layer3.p33.link ? '四块齐了，也附了链接——可以发了。' : '导出后可以粘到简历或发给 HR；链接空着也能发，但作品页顶部会显示「未附成品链接」。') + '</p>' +
+      '</div>');
+  }
+  function shellWrap(id, inner) { shell(id, inner); }
+
+  /* ---------- 三个附属页 ---------- */
+  var JOB_GROUPS = ['全部', '1 年档', '2 年档', '未写年限'];
+  var JOB_VERD = ['全部', '优先准备', '可试', '方向不合', '陪跑'];
+  var jobFilter = { gate: '全部', verdict: '全部', kw: '' };
+
+  function renderJobs() {
+    var D = (window.DATA || {}).jobs || { _meta: {}, jobs: [] };
+    var all = D.jobs || [];
+    var list = all.filter(function (j) {
+      if (jobFilter.gate !== '全部' && j.gateLabel !== jobFilter.gate) return false;
+      if (jobFilter.verdict !== '全部' && j.verdictLabel !== jobFilter.verdict) return false;
+      if (jobFilter.kw) {
+        var hay = (j.title + j.company + j.note + j.jd + j.req).toLowerCase();
+        if (hay.indexOf(jobFilter.kw.toLowerCase()) < 0) return false;
+      }
+      return true;
+    });
+    setTimeout(function () {
+      document.querySelectorAll('[data-gate]').forEach(function (el) {
+        el.onclick = function () { jobFilter.gate = el.dataset.gate; renderJobs(); };
+      });
+      document.querySelectorAll('[data-verdict]').forEach(function (el) {
+        el.onclick = function () { jobFilter.verdict = el.dataset.verdict; renderJobs(); };
+      });
+      var k = $('jk'); if (k) k.oninput = function () { jobFilter.kw = k.value.trim(); renderJobs(); };
+    }, 0);
+
+    var cards = list.map(function (j) {
+      var cls = j.verdict === 'priority' ? 'good' : (j.verdict === 'try' ? 'warn' : '');
+      return '<div class="card mini jobcard">' +
+        '<div class="jobhead"><b>' + esc(j.title) + '</b><span class="chip ' + cls + '">' + esc(j.verdictLabel) + '</span></div>' +
+        '<div class="small">' + esc(j.company) + ' · ' + esc(j.city || '杭州') + ' · 发布 ' + esc(j.publish || '—') +
+        ' · <b>' + esc(j.gateLabel) + '</b></div>' +
+        '<div class="quote">' + esc(j.note) + '</div>' +
+        '<details class="src"><summary>JD 原文</summary><div class="jd">' + esc(j.jd || '').replace(/\n/g, '<br>') + '</div>' +
+        '<div class="jd"><b>要求：</b>' + esc(j.req || '').replace(/\n/g, '<br>') + '</div></details>' +
+        '</div>';
+    }).join('');
+
+    return shell('jobs', '<div class="card"><h2>' + esc((D._meta || {}).title || '筛岗') + '</h2>' +
+      '<div class="warnbar">' + esc((D._meta || {}).honest_note || '') + '<br>' + esc((D._meta || {}).warning || '') + '</div>' +
+      '<p class="small">来源：' + esc((D._meta || {}).source || '') + '。共 ' + all.length + ' 条，当前筛出 ' + list.length + ' 条。</p>' +
+      '<div class="label">门槛</div><div class="chips">' + JOB_GROUPS.map(function (g) {
+        return '<span class="chip pick' + (jobFilter.gate === g ? ' on' : '') + '" data-gate="' + g + '">' + g + '</span>';
+      }).join('') + '</div>' +
+      '<div class="label">判断</div><div class="chips">' + JOB_VERD.map(function (v) {
+        return '<span class="chip pick' + (jobFilter.verdict === v ? ' on' : '') + '" data-verdict="' + v + '">' + v + '</span>';
+      }).join('') + '</div>' +
+      '<div class="label">搜岗位名 / 关键词</div><input class="in" id="jk" placeholder="例如：Agent、TikTok、评测" value="' + esc(jobFilter.kw) + '">' +
+      '</div>' + (cards || '<div class="card"><p class="small">这个条件没有岗位。换个筛选。</p></div>'));
+  }
+
+  function renderCost() {
+    var C = (window.DATA || {}).cost || {};
+    var f = C.free_api || {}, pd = C.paid || {}, l = f.latency_sec || {};
+    var can = (C.can_do || []).map(function (r) {
+      var cls = r.ok === '能' ? 'good' : (r.ok === '不能' ? 'bad' : 'warn');
+      return '<tr><td>' + esc(r.item) + '</td><td><span class="chip ' + cls + '">' + esc(r.ok) + '</span></td><td class="small">' + esc(r.note) + '</td></tr>';
+    }).join('');
+    return shell('cost', '<div class="card"><h2>成本账 · 一次调用多少钱、要等多久</h2>' +
+      '<p class="small">下面每个数都是 2026-12-06 在真机实测出来的，不是估的。实测记录：' + esc((C._meta || {}).source_file || '') + '</p>' +
+      '<div class="grid3">' +
+      '<div class="stat"><div class="k">一次调用（付费）</div><div class="v">¥' + esc(pd.per_call_rmb || '0.0016') + '</div><div class="small">¥' + esc(pd.fx) + '/美元，按实测 token 量算</div></div>' +
+      '<div class="stat"><div class="k">答一次要等</div><div class="v">' + esc(l.avg) + ' 秒</div><div class="small">成功时 ' + esc(l.min) + '–' + esc(l.max) + ' 秒；带重试平均 ' + esc(l.with_retry_avg) + ' 秒</div></div>' +
+      '<div class="stat"><div class="k">四关跑完</div><div class="v">¥' + esc(pd.four_levels_rmb || '0.03–0.05') + '</div><div class="small">' + esc(pd.four_levels_calls) + '，按平均打回 1.2 次算</div></div>' +
+      '</div>' +
+      '<div class="card mini"><div class="small">免费无 key 接口（pollinations）实测：第一下就成 <b>' + esc((f.single_try || {}).success) + '/' + esc((f.single_try || {}).samples) + '</b>（' + esc((f.single_try || {}).rate) + '）；给它 3 次重试、每次隔 1.2 秒，成 <b>' + esc((f.with_retry || {}).success) + '/' + esc((f.with_retry || {}).samples) + '</b>（' + esc((f.with_retry || {}).rate) + '）。失败码以 HTTP 402 为主，不是你的代码坏了。</div>' +
+      '<div class="small" style="margin-top:6px">' + esc(f.note || '') + '</div></div>' +
+      '<table class="tbl"><thead><tr><th>功能</th><th>能不能做</th><th>说明</th></tr></thead><tbody>' + can + '</tbody></table>' +
+      '<p class="small">「不能」的两项都因为同一个原因：这是纯静态页，没有服务器。记录只能存在你这台机器的浏览器里，靠「导出记录」带走。</p></div>');
+  }
+
+  var FAIL_GROUPS = [
+    { name: '一、说错话要赔钱', ids: [1, 2, 3, 4, 5, 6, 7] },
+    { name: '二、没人看着的时候它乱动', ids: [8, 9, 10, 11] },
+    { name: '三、边界与治理判断错', ids: [12, 13, 14, 15] },
+    { name: '四、集成与交付死', ids: [16, 17] },
+    { name: '五、舆情与信任死', ids: [18, 19, 20] }
+  ];
+  var failFilter = '全部';
+
+  function renderFails() {
+    var F = (window.DATA || {}).failures || { _meta: {}, items: [] };
+    var items = F.items || [];
+    var by = {};
+    items.forEach(function (i) { by[i.no] = i; });
+    setTimeout(function () {
+      document.querySelectorAll('[data-fg]').forEach(function (el) {
+        el.onclick = function () { failFilter = el.dataset.fg; renderFails(); };
+      });
+    }, 0);
+    var groups = FAIL_GROUPS.filter(function (g) { return failFilter === '全部' || failFilter === g.name; });
+    var html = groups.map(function (g) {
+      var body = g.ids.map(function (id) {
+        var it = by[id]; if (!it) return '';
+        return '<details class="fail"><summary><b>' + esc(it.title) + '</b>' +
+          '<span class="chip ' + (it.level === 'A' ? 'good' : '') + '">证据 ' + esc(it.level) + '</span></summary>' +
+          '<p><b>出了什么事：</b>' + esc(it.what) + '</p>' +
+          '<p><b>根子在哪：</b>' + esc(it.root) + '</p>' +
+          '<p><b>新手会怎么踩：</b>' + esc(it.newbie) + '</p>' +
+          (it.links && it.links.length ? '<p class="src">来源：' + it.links.map(function (u) {
+            return '<a href="' + esc(u) + '" target="_blank" rel="noopener">' + esc(u) + '</a>';
+          }).join('<br>') + '</p>' : '') +
+          '</details>';
+      }).join('');
+      return '<div class="card mini"><h3>' + esc(g.name) + '（' + g.ids.length + ' 条）</h3>' + body + '</div>';
+    }).join('');
+    return shell('fails', '<div class="card"><h2>' + esc((F._meta || {}).title || '失败案例库') + '</h2>' +
+      '<div class="warnbar">' + esc((F._meta || {}).note || '') + '<br>' + esc((F._meta || {}).caution || '') + '<br>' + esc((F._meta || {}).gap || '') + '</div>' +
+      '<p class="small">共 ' + items.length + ' 条。用法：' + esc((F._meta || {}).usage || '') + '</p>' +
+      '<div class="chips"><span class="chip pick' + (failFilter === '全部' ? ' on' : '') + '" data-fg="全部">全部</span>' +
+      FAIL_GROUPS.map(function (g) {
+        return '<span class="chip pick' + (failFilter === g.name ? ' on' : '') + '" data-fg="' + esc(g.name) + '">' + esc(g.name.replace(/^[一二三四五]、/, '')) + '</span>';
+      }).join('') + '</div></div>' + html);
+  }
+
+  /* ---------- 导出 ---------- */
+  function exportText() {
+    var lines = ['AI 产品经理陪练 · 我的记录', '导出时间：' + new Date().toLocaleString('zh-CN'), ''];
+    lines.push('== 第一层 ==');
+    lines.push('我想做的东西：' + (S.layer1.p11.thing || '') + '，给 ' + (S.layer1.p11.whom || '') + ' 用');
+    lines.push('我凭什么：' + (S.layer1.p11.why || ''));
+    lines.push('能证明什么：' + (S.layer1.p11.prove || ''));
+    S.layer1.p12.rows.forEach(function (r, i) {
+      lines.push(['版图', 'AI 销售', 'Temu'][i] + ' | 能力：' + (r.skill || '') + ' | 面试：' + (r.talk || ''));
+    });
+    lines.push('');
+    ['level1', 'level2', 'level3', 'level4'].forEach(function (k, i) {
+      var L = RULES[k], st = S.levels[k];
+      lines.push('== ' + L.title + ' ==');
+      lines.push(st.done ? '已通过（' + st.history.length + ' 轮追问）' : '未通过');
+      st.history.forEach(function (h, j) {
+        lines.push('第' + (j + 1) + '轮 问：' + h.q);
+        lines.push('       答：' + h.a);
+        lines.push('       判：' + verdictCN(h.verdict) + (h.missing ? '（' + h.missing + '）' : ''));
+      });
+      lines.push('');
+    });
+    lines.push('== 第三层 ==');
+    lines.push('一句话：' + (S.layer3.p31.one || ''));
+    S.layer3.p31.three.forEach(function (t, i) { if (t) lines.push('第' + (i + 1) + '句：' + t); });
+    S.layer3.p32.q.forEach(function (q, i) { if (q) lines.push('面试第' + (i + 1) + '问：' + q); });
+    lines.push('');
+    lines.push('== 练习记录 ==');
+    S.log.forEach(function (r, i) {
+      lines.push((i + 1) + '. ' + r.level + ' · ' + (r.kind === 'pass' ? '过' : '被打回') + ' · ' + r.round + ' 轮');
+    });
+    var blob = new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = '练习记录-' + new Date().toISOString().slice(0, 10) + '.txt';
+    a.click();
+  }
+
+  /* ---------- 设置 ---------- */
+  function bindSettings() {
+    var k = window.API.getKey();
+    if (k) $('keyInput').value = k;
+    $('saveKey').onclick = function () {
+      var v = $('keyInput').value.trim();
+      if (v) { window.API.setKey(v); $('keyState').textContent = '已保存（只在你本机）'; }
+      else { window.API.clearKey(); $('keyState').textContent = '已清除'; }
+    };
+    $('toggleSettings').onclick = function () {
+      var p = $('settings'); p.style.display = (p.style.display === 'none' ? 'block' : 'none');
+    };
+    $('exportAll').onclick = exportText;
+    $('resetAll').onclick = function () {
+      if (!confirm('清空所有记录，回到最开始？')) return;
+      try { localStorage.removeItem(LS_KEY); } catch (e) {}
+      S = JSON.parse(JSON.stringify(DEFAULT)); save(); location.hash = '#home'; go();
+    };
+  }
+
+  window.addEventListener('DOMContentLoaded', function () {
+    bindSettings();
+    window.addEventListener('hashchange', go);
+    go();
+  });
+})();

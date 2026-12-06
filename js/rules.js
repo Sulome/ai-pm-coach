@@ -1,0 +1,241 @@
+/* 四关配置。改文案只改这里。判定规则全部本地可算，模型只负责追问和判定。 */
+(function () {
+  var COMMON_HEAD = [
+    '你在给一个零基础转行的人判作业。他刚学完一关，交了一份作业。你不是老师，是那个会当场把他问住的人。',
+    '',
+    '你的任务只有一件：从他交的原文里挑一句最具体的话，往下追一层，看他是不是真懂。',
+    '',
+    '硬规则：',
+    '1. 追问必须由他写的原话触发。每次开口第一句要先引用他原文里的某几个字。引不出原话就不要问。',
+    '2. 不许出空题。「请解释一下你的思路」「你是怎么考虑的」「能展开说说吗」一律禁止。',
+    '3. 一次只问一个问题。',
+    '4. 他上一轮回答出现「综合考虑」「多维度」「权衡一下」「看情况」这类套话，且没有数字、人名、场景，判 half。',
+    '5. 判 pass，必须把接住的那句原话写进 evidence。写不出来不许判过。',
+    '6. 判 fail，只说他缺什么，不给答案，不给可以照抄的句子。',
+    '7. 同一点已经被问住两次，第三问必须换说法、换更具体的场景，不许重复上一问。',
+    '',
+    '判定三档：pass=接住 half=半接住 fail=没接住。',
+    '只输出这一个 JSON，不许加别的字，不许用代码块包：',
+    '{"verdict":"pass|half|fail","evidence":"","ask":"","missing":""}',
+    '- evidence：他原话里的哪一句让你这么判，原样抄。判 pass 时不许空。',
+    '- ask：下一问的正文，判定阶段可以空。',
+    '- missing：只说缺什么，不给答案。pass 时留空。',
+    '- 本轮已经问满，且仍判 fail，verdict 填 reject，missing 一句话。',
+    '不要输出思考过程，不要解释为什么，不要礼貌用语。页面会把字段翻成人话给用户看。'
+  ].join('\n');
+
+  var CLOSING = '\n\n【本轮位置】这是第 {n} 轮（这一关最多 {max} 轮）。';
+
+  window.RULES = {};
+  window.RULES.COMMON_HEAD = COMMON_HEAD;
+
+  /* ============ 关 1 ============ */
+  window.RULES.level1 = {
+    id: 'level1', nav: '关 1', title: '关 1 · 这需求该不该用 AI',
+    brief: '下面三条需求，每条选「用 AI」或「用规则」，并写一句为什么。',
+    formType: 'judge', minReason: 12, maxRounds: 3,
+    tasks: [
+      { text: '客户在售前问「我们公司这种情况能不能用你们的方案」，每天约 200 条，售前只有 3 个人。' },
+      { text: '内部把一张 Excel 里的订单，按金额从大到小排序。' },
+      { text: '客户投诉邮件自动分到 8 个部门。' }
+    ],
+    precheck: function (hw) {
+      var errs = [];
+      var answered = hw.answers.filter(function (a) { return a.choice; });
+      if (answered.length < 3) errs.push('三条需求都要给出判断。');
+      hw.answers.forEach(function (a, i) {
+        if (a.choice && (a.reason || '').trim().length < 12)
+          errs.push('第 ' + (i + 1) + ' 条的理由太短，说清「为什么」再交。');
+      });
+      var ch = hw.answers.map(function (a) { return a.choice; }).filter(Boolean);
+      if (ch.length === 3 && ch[0] === ch[1] && ch[1] === ch[2])
+        errs.push('三条需求你判得一模一样。三个需求一个判断，说明还没学会分——至少有一条要跟其他两条不一样。');
+      return errs;
+    },
+    buildHw: function (hw) {
+      return '【他交的三个判断】\n' + hw.answers.map(function (a, i) {
+        return '需求' + (i + 1) + '：' + this.tasks[i].text + '\n判断：' + (a.choice === 'ai' ? '该用模型' : '该用规则') + '\n理由：' + a.reason;
+      }, this).join('\n\n');
+    },
+    system: COMMON_HEAD + '\n\n【本关追问规则】\n' +
+      '他每个需求都会给一个判断和一条理由。你只挑其中最有争议的那个追，不要三个都追。\n' +
+      '情况 A：他写「该用模型」。追问代价和兜底。\n' +
+      '  说得出具体对象（客户/老板/自己）+ 具体损失（退款、重做、投诉、赔钱）→ pass\n' +
+      '  只说「体验不好」「影响口碑」这种没对象也说不清损失的 → half，追一句「具体是谁、具体损失什么，说一个数或者一件事」\n' +
+      '  说「不会有损失」→ fail，任何模型都会错，问他凭什么这么肯定\n' +
+      '情况 B：他写「该用规则」。追问边界外的边角案例。\n' +
+      '  说得出规则表接不住时降级给谁（人工/上模型/拒答）→ pass\n' +
+      '  说「不会有人这么问」→ fail，这是躲不是答\n' +
+      '  承认接不住但没给降级方案 → half\n' +
+      '禁止出的题：「你觉得 AI 的能力边界在哪」「你为什么这么判断」。',
+    stuckHint: '你说得出「该不该用」，说不出「错了谁承担」。这不是知识不够，是你还没替用的人想过。',
+    fallback: function (hw, round, lastReply) {
+      var t = lastReply || '';
+      if (!t) return { verdict: 'half', missing: '你还没说这判断错了以后会怎样。' };
+      var hasWho = /(客户|用户|老板|自己|售前|同事|公司|部门)/.test(t);
+      var hasNum = /[0-9]|几万|几十|一人|一天/.test(t);
+      var hasLoss = /(损失|赔|亏|退款|重做|投诉|返工|丢单|绩效|成本|时间|多付|少收|收错|算错|错单|退单|赔钱)/.test(t);
+      var hedge = /(综合考虑|多维度|权衡|看情况|说不准|不好说)/.test(t);
+      if (/(不会有|没有|不可能有).{0,4}(损失|错)/.test(t)) return { verdict: 'fail', missing: '任何模型都会错。你说不会出错，等于没给它留后手。' };
+      if (hedge && !hasNum) return { verdict: 'half', missing: '你说了方向，但没给数字，也没说具体是谁。' };
+      if (hasWho && hasLoss && hasNum) return { verdict: 'pass', missing: '' };
+      if (hasLoss || hasWho) return { verdict: 'half', missing: '提到的人和损失还太笼统，说一个数或一件事。' };
+      return { verdict: 'fail', missing: '没说出错以后会伤到谁、伤多少。' };
+    }
+  };
+
+  /* ============ 关 2 ============ */
+  window.RULES.level2 = {
+    id: 'level2', nav: '关 2', title: '关 2 · 一件事拆成 AI 干的和人干的',
+    brief: '把一件事怎么写完的，一步一步写出来，每一步标明谁来做。至少三步。',
+    formType: 'steps', maxRounds: 3, minSteps: 3,
+    seedSteps: [
+      { text: '客户发来问题', who: 'human' },
+      { text: '', who: '' }
+    ],
+    precheck: function (hw) {
+      var errs = [];
+      var steps = hw.steps.filter(function (s) { return (s.text || '').trim(); });
+      if (steps.length < 3) errs.push('至少写三步。三步都凑不出来，说明这件事你还没真做过。');
+      steps.forEach(function (s, i) {
+        if (!s.who) errs.push('第 ' + (i + 1) + ' 步还没标谁做。');
+      });
+      var whos = steps.filter(function (s) { return s.who; }).map(function (s) { return s.who; });
+      if (whos.length >= 3 && whos.every(function (w) { return w === 'model'; }))
+        errs.push('你每一步都交给了模型。一个需要人兜底的环节都没有的流程，上线第一天就会出事——至少找一个必须人接手的地方。');
+      return errs;
+    },
+    buildHw: function (hw) {
+      return '【他写的流程】\n' + hw.steps.filter(function (s) { return (s.text || '').trim(); }).map(function (s, i) {
+        var who = s.who === 'model' ? '模型' : (s.who === 'rule' ? '规则' : (s.who === 'human' ? '人' : '未标'));
+        return '第' + (i + 1) + '步：' + s.text + ' —— 谁做：' + who;
+      }).join('\n');
+    },
+    system: COMMON_HEAD + '\n\n【本关追问规则】\n' +
+      '先在他的流程里找一个标成「模型」的节点。\n' +
+      '情况 A：有模型节点。追问这一步断了以后谁在等。\n' +
+      '  说得出「超时怎么办」（重试/降级/提示/转人工）+ 等的人是谁 → pass\n' +
+      '  只说「会重试」但说不出重试几次、失败给用户看什么 → half\n' +
+      '  说「不会超时」→ fail\n' +
+      '情况 B：他砍掉了某个方案。问他砍的理由是有数还是感觉。给得出数 → pass；承认感觉 → half，让他补一个能验证的办法；硬撑没依据 → fail。\n' +
+      '情况 D：他全程没有模型节点（全是规则和人）。不要打回。先问：你一个模型节点都没放，是这一步真的规则+人就够了，还是没想清楚该放哪？\n' +
+      '  答得出理由 → pass，这关照样过；答不出 → half，追一句「你回头看关 1，当时判的是用规则还是用模型？现在一致吗」。\n' +
+      '禁止出的题：「你的流程图合理吗」「为什么不换个方案」。',
+    stuckHint: '你能拆出步骤，拆不出「哪一步会断」。流程图不是画给人看的，是画给「明天出事」看的。',
+    fallback: function (hw, round, lastReply) {
+      var t = lastReply || '';
+      if (!t) return { verdict: 'half', missing: '你还没说这一步断了会怎样。' };
+      var hasFail = /(重试|降级|转人工|人工|提示|兜底|超时|排队|回退|报错)/.test(t);
+      var hasWho = /(用户|客户|售前|同事|老板|他|她|人)/.test(t);
+      var hasNum = /[0-9]/.test(t);
+      if (/(不会|不可能)\s*(超时|出错|断)/.test(t)) return { verdict: 'fail', missing: '任何系统都会断，你说不会断，等于没准备。' };
+      if (hasFail && (hasWho || hasNum)) return { verdict: 'pass', missing: '' };
+      if (hasFail) return { verdict: 'half', missing: '说了怎么兜，没说谁在等、等多久。' };
+      return { verdict: 'fail', missing: '没说这一步断了以后怎么收场。' };
+    }
+  };
+
+  /* ============ 关 3 ============ */
+  window.RULES.level3 = {
+    id: 'level3', nav: '关 3', title: '关 3 · 错的那部分错成什么样',
+    brief: '写一组样本，每条标「对」或「错」。错（坏样本）至少 4 条。每条错要写出它错成了什么样子。',
+    formType: 'samples', maxRounds: 3, minBad: 4, minSamples: 8,
+    precheck: function (hw) {
+      var errs = [];
+      var has = hw.samples.filter(function (s) { return (s.input || '').trim(); });
+      if (has.length < 8) errs.push('至少写 8 条样本。少于 8 条，测出来的东西说明不了任何问题。');
+      var bad = hw.samples.filter(function (s) { return s.input && s.label === 'bad'; });
+      if (bad.length < 4) errs.push('坏样本只有 ' + bad.length + ' 条，这个数量测不出任何东西。补到 4 条再来。');
+      bad.forEach(function (s, i) {
+        if ((s.actual || '').trim().length < 4) errs.push('你标成错的那条，得写出它错成了什么样子——它嘴里出来的是哪句话。');
+      });
+      return errs;
+    },
+    buildHw: function (hw) {
+      return '【他交的评测集】\n' + hw.samples.filter(function (s) { return (s.input || '').trim(); }).map(function (s, i) {
+        return '第' + (i + 1) + '条\n输入：' + s.input + '\n期望：' + (s.expect || '（未填）') +
+          '\n标注：' + (s.label === 'good' ? '对' : '错') + (s.label === 'bad' ? ('\n它实际答成了：' + (s.actual || '（未填）')) : '');
+      }).join('\n\n');
+    },
+    system: COMMON_HEAD + '\n\n【本关追问规则】\n' +
+      '先挑一条他标成对的，再挑一条他标成错的。最多追两条，不要全查。\n' +
+      '情况 A：追「对的」样本。追问是真对还是没暴露错。\n' +
+      '  说得出区分依据（换一个问法它还对不对、它避开了哪个坑）→ pass\n' +
+      '  说「它答得挺好」→ half，让他写一条能把这题问倒的改写\n' +
+      '  说不出来 → fail\n' +
+      '情况 B：追「错的」样本。追问错的具体样子。\n' +
+      '  能写出模型那句错误的原话（或接近原话的复述）→ pass\n' +
+      '  只写「答偏了」「答错了」这种标签 → half，追一句「它具体说了什么」\n' +
+      '  写不出 → fail，等于他没真跑过\n' +
+      '禁止出的题：「你怎么设计评测集的」「你觉得评测重要吗」。',
+    stuckHint: '你标了对错，说不出错的样子。评测集不是打分表，是「我知道它会怎么坏」的清单。',
+    fallback: function (hw, round, lastReply) {
+      var t = lastReply || '';
+      if (!t) return { verdict: 'half', missing: '你还没说这条为什么算对或算错。' };
+      var quoted = /[「“"].+[」”"]/.test(t);
+      var concrete = /(它说|回答成|答成了|给出的|原话|字面)/.test(t);
+      var vague = /(答偏|答错|不太准|不准确|质量差|效果不好)/.test(t);
+      if (quoted || concrete) return { verdict: 'pass', missing: '' };
+      if (vague) return { verdict: 'half', missing: '你只给了标签，没给它的原话。它具体说了哪几个字？' };
+      return { verdict: 'fail', missing: '没说清这条错在哪里，等于没真跑过。' };
+    }
+  };
+
+  /* ============ 关 4 ============ */
+  window.RULES.level4 = {
+    id: 'level4', nav: '关 4', title: '关 4 · AI 产品常见的死法',
+    brief: '写三条风险。每条三列：什么情况下会坏 / 用户损失什么 / 你怎么知道它坏了。',
+    formType: 'risks', maxRounds: 4,
+    categories: ['模型', 'Prompt', '知识库', '上下文', '路由', '工具', '数据', '业务规则'],
+    precheck: function (hw) {
+      var errs = [];
+      var rows = hw.risks.filter(function (r) { return (r.when || '').trim(); });
+      if (rows.length < 3) errs.push('三条风险都写出来。一条都想不到，说明没想过这东西会怎么死。');
+      rows.forEach(function (r, i) {
+        if (!r.cat) errs.push('第 ' + (i + 1) + ' 条还没选是哪一类的问题。');
+        if ((r.how || '').trim().length < 4) errs.push('第 ' + (i + 1) + ' 条「你怎么知道它坏了」还空着——这一列空着，等于打算等用户来骂你才发现。');
+      });
+      return errs;
+    },
+    buildHw: function (hw) {
+      return '【他交的三条风险】\n' + hw.risks.filter(function (r) { return (r.when || '').trim(); }).map(function (r, i) {
+        return '第' + (i + 1) + '条\n什么情况下会坏：' + r.when + '\n归为哪一类：' + (r.cat || '未选') +
+          '\n用户损失什么：' + (r.loss || '（未填）') + '\n你怎么知道它坏了：' + (r.how || '（未填）');
+      }).join('\n\n');
+    },
+    system: COMMON_HEAD + '\n\n【本关追问规则】\n' +
+      '先看第三列（你怎么知道它坏了）。整张表最可能空的就是这一列。\n' +
+      '情况 A：第三列空着，或只有「加强监控」这类万能话。直接判 half，回：这一列空着，等于你打算靠用户骂你才发现。换成：上线以后你每天看哪个数、到多少算不对、谁来看？\n' +
+      '  说得出「看什么 + 多少算异常 + 谁看」三样里至少两样 → pass\n' +
+      '  只说得出一句「每天抽几条看」→ half，进情况 B\n' +
+      '  三样都说不出 → fail\n' +
+      '情况 B：他只写了「每天抽 5 条看」这种最土的办法。不要打回，这是合格起点。追：那第 6 条又是新的错，你怎么办？抽到下个月抽不过来了怎么办？\n' +
+      '  说得出往哪一步升级（按类目抽、错得多的多抽、把某类错做成固定检查）→ pass\n' +
+      '  说「那就多抽点」→ half，追一句「多抽到多少，你自己能扛住几天」\n' +
+      '  说不出 → fail\n' +
+      '情况 C：他挑的三个风险里有两个归错类。追：你说这条是 X。那如果根子其实是 Y，你接下来改的东西会不一样吗？\n' +
+      '  能自己否掉一个错类判断、换对 → pass；硬撑但说不出为什么别的类不对 → half；完全说不出 → fail\n' +
+      '情况 D：他挑的是「最惨」而不是「最可能」。直接回：这三条里至少有一条你一辈子可能都碰不到。换成：上一关 20 条里它犯过几次？一次影响几个人？两个数都低的划掉。\n' +
+      '  换过之后三条都能说出「犯过几次」→ pass\n' +
+      '情况 E：一条风险都写不出。直接打回：一条都想不到，说明没想过这东西会死。给方向不给答案。\n' +
+      '禁止出的题：「你觉得还有哪些风险」「这个风险严重吗」「你知道哪八类归因吗」。',
+    stuckHint: '你只写了「可能不太准」。没说它在什么情况下不准，也没说坏了以后你怎么知道。',
+    fallback: function (hw, round, lastReply) {
+      var t = lastReply || '';
+      if (!t) return { verdict: 'half', missing: '你还没说坏了以后怎么发现。' };
+      var metric = /(看|盯|监控|统计|指标|数字|率|次数)/.test(t);
+      var threshold = /[0-9]|超过|低于|多少/.test(t);
+      var owner = /(谁|我|我们|他|她|人|同事)/.test(t);
+      var upgrade = /(类目|分类|按类|固定检查|抽查|规则|告警|报警)/.test(t);
+      var vague = /(加强监控|多关注|多抽点|注意一下)/.test(t);
+      if (vague && !threshold) return { verdict: 'half', missing: '「加强监控」等于没说。看哪个数、多少算不对、谁来看？' };
+      var n = (metric ? 1 : 0) + (threshold ? 1 : 0) + (owner ? 1 : 0);
+      if (n >= 2) return { verdict: 'pass', missing: '' };
+      if (upgrade) return { verdict: 'pass', missing: '' };
+      if (n === 1) return { verdict: 'half', missing: '还差一样：看什么、多少算异常、谁来看。' };
+      return { verdict: 'fail', missing: '没说出怎么发现它坏了。' };
+    }
+  };
+
+  window.LEVEL_ORDER = ['level1', 'level2', 'level3', 'level4'];
+})();

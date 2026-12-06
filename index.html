@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI 产品经理陪练</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header>
+  <div class="brandwrap">
+    <a class="brand" href="#home">AI 产品经理陪练</a>
+    <div class="sub">不教你看课，逼你把一件事想清楚</div>
+  </div>
+  <button id="toggleSettings" class="ghost">设置</button>
+</header>
+
+<div id="settings" class="settings" style="display:none">
+  <p class="small">默认用免费接口，不稳时自动退回本地判定。<br>想更稳可以填自己的 DeepSeek key，只存在你这台电脑的浏览器里，不会上传。</p>
+  <input id="keyInput" type="password" placeholder="sk-... （可以留空）">
+  <button id="saveKey" class="secondary">保存</button>
+  <span id="keyState" class="small"></span>
+  <hr>
+  <button id="exportAll" class="secondary">导出我的练习记录</button>
+  <button id="resetAll" class="ghost">清空重来</button>
+</div>
+
+<div id="nav"></div>
+<main id="stage"></main>
+
+<footer>
+  <span>四关都能跑。答不上来会被追问，被打回了就回去改。</span>
+</footer>
+
+<script src="js/content.js"></script>
+<script src="js/data.js"></script>
+<script src="js/rules.js"></script>
+<script src="js/api.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

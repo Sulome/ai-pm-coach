@@ -1,0 +1,89 @@
+{
+ "_meta": {
+  "title": "成本与延迟账",
+  "measured_at": "2026-12-06 23:54–23:59 (Asia/Shanghai)",
+  "measured_by": "技术管家",
+  "method": "关 1 真实作业 + 内容官提示词，走真实网络调用，记录耗时与 token",
+  "source_file": "草稿/AI产品经理陪练/实测/成本延迟实测-v1-20261206.md"
+ },
+ "free_api": {
+  "name": "免费无 key 接口（pollinations）",
+  "single_try": {
+   "samples": 8,
+   "success": 3,
+   "rate": "37.5%"
+  },
+  "with_retry": {
+   "samples": 8,
+   "retries": 3,
+   "gap_sec": 1.2,
+   "success": 7,
+   "rate": "87.5%"
+  },
+  "latency_sec": {
+   "min": 1.0,
+   "max": 8.7,
+   "avg": 2.6,
+   "with_retry_avg": 6.3,
+   "with_retry_max": 12.0
+  },
+  "note": "一整轮三问的另一次测试：追问成功，两次判定各重试 4 次全挂。失败码以 HTTP 402 为主。"
+ },
+ "paid": {
+  "provider": "DeepSeek 官方",
+  "price_src": "https://api-docs.deepseek.com/quick_start/pricing",
+  "usd_per_million": {
+   "input_miss_peak": 0.3,
+   "input_miss_offpeak": 0.15,
+   "output_peak": 1.2,
+   "output_offpeak": 0.6
+  },
+  "tokens_per_call": {
+   "input": 320,
+   "output": 110
+  },
+  "per_call_usd": 0.000228,
+  "fx": 7.12,
+  "per_call_rmb": 0.0016,
+  "four_levels_calls": "16–32 次",
+  "four_levels_rmb": "0.03–0.05",
+  "note": "按四关、平均打回 1.2 次估"
+ },
+ "can_do": [
+  {
+   "item": "机器初审",
+   "ok": "能",
+   "note": "纯规则，浏览器内跑，0 秒 0 成本"
+  },
+  {
+   "item": "从原文生成追问",
+   "ok": "能",
+   "note": "受接口稳定性影响，需重试"
+  },
+  {
+   "item": "三档判定",
+   "ok": "能",
+   "note": "同上"
+  },
+  {
+   "item": "3 轮上限（关 4 为 4 轮）",
+   "ok": "能",
+   "note": "前端状态机"
+  },
+  {
+   "item": "重做换题",
+   "ok": "受限",
+   "note": "把已问题的题写回提示词，非真随机题库"
+  },
+  {
+   "item": "打回率汇总",
+   "ok": "不能",
+   "note": "无后端，只能存本机；靠「导出记录」"
+  },
+  {
+   "item": "限流防刷",
+   "ok": "不能",
+   "note": "无后端"
+  }
+ ]
+}
