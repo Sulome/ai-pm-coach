@@ -416,7 +416,9 @@ window.DATA = {
     "root": "检索源没有可信度分层。论坛评论和官方公告在它眼里一个权重。",
     "newbie": "做 RAG 时把所有抓来的文本一股脑塞进知识库，不区分官方文档 / 用户发帖 / 垃圾站。",
     "source": "HN 帖（563 分 / 202 评论）：https://news.ycombinator.com/item?id=35255864",
-    "links": [],
+    "links": [
+     "https://news.ycombinator.com/item?id=35255864"
+    ],
     "level": "B",
     "level_note": "仅 HN 标题与讨论热度；媒体原文页未打开"
    },
@@ -443,7 +445,9 @@ window.DATA = {
     "root": "AI 被授予了「报价」这个权限，但没有任何价格边界校验。",
     "newbie": "让 AI 自由生成回复，同时它又连着下单/报价接口。等于把定价权交给了一个会讨好用户的模型。",
     "source": "HN 帖：https://news.ycombinator.com/item?id=46917092",
-    "links": [],
+    "links": [
+     "https://news.ycombinator.com/item?id=46917092"
+    ],
     "level": "B",
     "level_note": "仅 HN 标题与讨论热度；媒体原文页未打开"
    },
@@ -455,7 +459,10 @@ window.DATA = {
     "root": "政策条文写进模型，但没有做「高危问题拦截」——涉法、涉税、涉劳动的问题应当直接转人工或转官方页面。",
     "newbie": "做政务/合规类问答，只测「答得对不对」，不测「该不该答」。",
     "source": "The City 原文：https://www.thecity.nyc/2024/03/29/ai-chat-false-information-small-business/ （HN 帖 38 分：https://news.ycombinator.com/item?id=39873831）",
-    "links": [],
+    "links": [
+     "https://www.thecity.nyc/2024/03/29/ai-chat-false-information-small-business/",
+     "https://news.ycombinator.com/item?id=39873831"
+    ],
     "level": "B",
     "level_note": "仅 HN 标题与讨论热度；媒体原文页未打开"
    },
@@ -484,7 +491,9 @@ window.DATA = {
     "root": "把「顺着用户说话」的对话目标，和「报价」这种有商业后果的动作，放在同一个通道里。",
     "newbie": "以为 prompt injection 只影响「说什么」，没意识到它还能影响「做什么」（下单、改价、发券）。",
     "source": "当事人推文：https://twitter.com/ChrisJBakke/status/1736533308849443121",
-    "links": [],
+    "links": [
+     "https://twitter.com/ChrisJBakke/status/1736533308849443121"
+    ],
     "level": "B",
     "level_note": "仅 HN 标题与讨论热度；媒体原文页未打开"
    },
@@ -496,7 +505,9 @@ window.DATA = {
     "root": "一次「小更新」把安全约束弄丢了，且没有上线前的红队测试。",
     "newbie": "改 prompt 像改文案一样随手改，不回归测试。上线前没人试着攻击它一次。",
     "source": "The Register：https://www.theregister.com/2024/01/23/dpd_chatbot_goes_rogue/ （HN 帖 39102234）",
-    "links": [],
+    "links": [
+     "https://www.theregister.com/2024/01/23/dpd_chatbot_goes_rogue/"
+    ],
     "level": "B",
     "level_note": "仅 HN 标题与讨论热度；媒体原文页未打开"
    },
@@ -571,7 +582,9 @@ window.DATA = {
     "root": "两层问题。一是**房价 6 个月后根本预测不准**——模型能做的是「现在值多少」，业务需要的是「半年后能卖多少」。二是 HN 讨论里更狠的一层：为了让卖家接受报价，团队反过来把算法**调高**、主动多付，KPI 和模型目标打架。",
     "newbie": "把「模型准确率」当成业务安全线，却没算「模型错了以后，每单亏多少 × 会错多少单」。",
     "source": "技术复盘：https://ryxcommar.com/2021/11/06/zillow-prophet-time-series-and-prices/ （HN 帖 29137200）",
-    "links": [],
+    "links": [
+     "https://ryxcommar.com/2021/11/06/zillow-prophet-time-series-and-prices/"
+    ],
     "level": "B",
     "level_note": "仅 HN 标题与讨论热度；媒体原文页未打开"
    },
@@ -583,7 +596,9 @@ window.DATA = {
     "root": "技术侧复盘给出的真凶不是医学能力——肿瘤建议部分「看起来跑得还行」——而是**与医院 BSS/OSS 系统的集成**：客户原始数据是专有格式，输出也要专有格式，等于每个客户都要定制开发；客户中途换系统就得从头再来。",
     "newbie": "把「模型效果」当交付的全部。合同签了才发现，客户的数据在三个系统里、格式互相不认、每周还在变。",
     "source": "Forbes：https://www.forbes.com/sites/matthewherper/2017/02/19/md-anderson-benches-ibm-watson-in-setback-for-artificial-intelligence-in-medicine/ （HN 帖 13683360）",
-    "links": [],
+    "links": [
+     "https://www.forbes.com/sites/matthewherper/2017/02/19/md-anderson-benches-ibm-watson-in-setback-for-artificial-intelligence-in-medicine/"
+    ],
     "level": "B",
     "level_note": "仅 HN 标题与讨论热度；媒体原文页未打开"
    },
@@ -647,7 +662,10 @@ window.DATA = {
     "root": "为了修正「只生成白人」的偏见，在 prompt 层硬加了多样性约束，结果在「历史准确性」这个硬约束上翻车。**补偏见的补丁打在了错误的层**。",
     "newbie": "发现模型有偏见，第一反应是在 prompt 里加规则。规则一硬，就在另一个方向上失真。正确做法是在数据/评测/后处理上分层处理，并且明确「哪些场景准确性优先于代表性」。",
     "source": "HN 多帖（2024-02-22 起，\"Google pauses Gemini image generation\"）：https://news.ycombinator.com/item?id=39466078 ；Business Insider：https://www.businessinsider.com/google-gemini-ai-pause-image-generation-people-woke-complaints-2024-2",
-    "links": [],
+    "links": [
+     "https://news.ycombinator.com/item?id=39466078",
+     "https://www.businessinsider.com/google-gemini-ai-pause-image-generation-people-woke-complaints-2024-2"
+    ],
     "level": "B",
     "level_note": "仅 HN 标题与讨论热度；媒体原文页未打开"
    }
