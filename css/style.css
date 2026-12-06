@@ -269,3 +269,8 @@ details.fail a{color:var(--accent);text-decoration:none}
 .stat{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:16px}
 .stat .k{font-size:12px;color:var(--ink3)}
 .stat .v{font-size:24px;font-weight:700;color:var(--ink);margin:4px 0 6px;letter-spacing:-.5px}
+
+/* 岗位卡「卡在」一行 */
+.stuck { margin-top:8px; font-size:13px; line-height:1.62; color:#7a4a00;
+  background:rgba(200,132,0,.09); border-left:3px solid var(--warn); padding:8px 10px; border-radius:0 6px 6px 0; }
+.stuck b { color:var(--warn); }
