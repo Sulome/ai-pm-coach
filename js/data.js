@@ -238,7 +238,13 @@ window.DATA = {
     "with_retry_avg": 6.3,
     "with_retry_max": 12
    },
-   "note": "一整轮三问的另一次测试：追问成功，两次判定各重试 4 次全挂。失败码以 HTTP 402 为主。"
+   "note": "2026-12-07 00:45 复测发现硬限流：同一 IP 每 45 秒只给 1 次回复（403/402 FREE_LIMIT）。之前记的「8 次成 3 次」也是这条限制造成的，不是网络抖动。所以免费接口只适合试一下，正式跑一关请填自己的 DeepSeek key，或直接用本地规则判定。",
+   "hard_limit": {
+    "found_at": "2026-12-07 00:45 (Asia/Shanghai)",
+    "rule": "同一 IP 每 45 秒只给 1 次回复",
+    "evidence": "连续三次直连实测：立刻再请求 → 402 FREE_LIMIT（「Free limit reached: 1 reply every 45 seconds per IP」）；5 秒后 → 503；等满 50 秒 → 200。",
+    "consequence": "一轮练习要调 2–3 次（追问 + 判定），所以在免费接口上跑完一关至少要等 1.5–2 分钟，四关要 6–8 分钟。这不是「偶尔不稳」，是硬性限流。"
+   }
   },
   "paid": {
    "provider": "DeepSeek 官方",
@@ -296,7 +302,16 @@ window.DATA = {
     "ok": "不能",
     "note": "无后端"
    }
-  ]
+  ],
+  "real_round": {
+   "measured_at": "2026-12-07 00:47–00:49 (Asia/Shanghai)",
+   "method": "本机 Chrome 打开页面，用真实作业跑完关 1 一整轮（追问 + 回答 + 判定），走免费接口，逐段掐表",
+   "ask_sec": 3.3,
+   "verdict_sec": 7,
+   "round_total_sec": 10.3,
+   "fallback_used": false,
+   "note": "加上避开 45 秒限流的等待，实际一关要 1–2 分钟；四关约 6–8 分钟。这是免费接口下的真实体感。"
+  }
  },
  "failures": {
   "_meta": {
