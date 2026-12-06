@@ -87,13 +87,29 @@
       '\n\n【本轮位置】这是第 ' + (S.levels[lv.id].round + 1) + ' 轮（这一关最多 ' + L.maxRounds + ' 轮）。' +
       (S.levels[lv.id].history.length >= 2 ? '\n注意：同一个点已经问过两次了，这一问必须换说法、落到具体例子或具体数字。' : '');
   }
+  /* 全站唯一的判定词入口。字段协议：模型只该回
+     {verdict:pass|half|fail|reject, evidence, ask, missing}。
+     这里把历史别名（quote/question）一并收掉，页面其它地方不许再读别名。 */
   function normVerdict(v) {
-    v = String(v || '');
-    if (/reject/.test(v)) return 'reject';
+    v = String(v || '').trim().toLowerCase();
+    if (/reject|打回/.test(v)) return 'reject';
+    if (/^(pass|接住)$/.test(v) || /\bpass\b/.test(v)) return 'pass';
     if (/half|半/.test(v)) return 'half';
-    if (/fail|没|不|未/.test(v)) return 'fail';
-    if (/pass|接住/.test(v)) return 'pass';
+    if (/fail|没接住|不|未/.test(v)) return 'fail';
+    if (/接住/.test(v)) return 'pass';
     return 'half';
+  }
+  /* 把模型的一坨 JSON 收成一个固定形状，别处只认这四个字段名 */
+  function canonReply(res) {
+    if (!res || res._failed) return null;
+    var raw = res.verdict;
+    if (raw === undefined || raw === null || raw === '') return null;
+    return {
+      verdict: normVerdict(raw),
+      evidence: String(res.evidence || ''),
+      ask: String(res.ask || res.question || ''),
+      missing: String(res.missing || '')
+    };
   }
   /* 引用原话必须真的是用户答案里的一截，否则不显示——不许模型自己编一句「你原话」 */
   function evOK(ev, ans) {
@@ -183,15 +199,17 @@
       var sk = (r.skill || '').trim(), tk = (r.talk || '').trim();
       if (!sk) { errs.push('第 ' + n + ' 行还没填「证明了什么能力」。'); }
       else {
-        if (sk.length < 10) errs.push('第 ' + n + ' 行能力栏太短，写清到底证明了什么。');
-        if (/^(我|熟悉|了解|掌握)/.test(sk))
-          errs.push('第 ' + n + ' 行是从「我」「熟悉」「了解」「掌握」开头的——那是自我介绍，不是能力。');
         var _yearRe = /(\d|零|一|二|三|四|五|六|七|八|九|十|两)\s*年/;
-        // 只看句式，不看语义：出现「做过/负责过/参与过 + 年限」就打回（产品经理拍板）
-        if (/(做过|做了|干了|负责过|参与过|担任)/.test(sk) && _yearRe.test(sk))
-          errs.push('第 ' + n + ' 行是「做过/负责过 + 年限」，简历上已经有了，换个说法讲能力。');
-        else if (_yearRe.test(sk) && sk.length < 15)
+        // 产品经理 2026-12-07 定的口径（按这个顺序报，先说最具体的原因）：
+        // ① 开头六个词 = 自我介绍；不禁「我」开头（会误杀正例「我在错一个就废的场景里待过」）
+        // ② 整栏只是「岗位+年限」
+        // ③ 长度 ≥12 字
+        if (/^(做过|负责过|参与过|熟悉|了解|掌握)/.test(sk))
+          errs.push('第 ' + n + ' 行开头是自我介绍，不是能力——把「做过什么」换成「因此具备了哪种判断力」。');
+        else if (_yearRe.test(sk) && sk.length < 20)
           errs.push('第 ' + n + ' 行只写了年限和岗位，没说这让你具备了哪种能力。');
+        else if (sk.length < 12)
+          errs.push('第 ' + n + ' 行能力栏太短，写清到底证明了什么。');
       }
       if (!tk) errs.push('第 ' + n + ' 行「面试时你会怎么讲」还空着。');
       else if (tk.length < 20) errs.push('第 ' + n + ' 行面试那句话不到 20 字，说给不懂你行业的人听。');
@@ -477,8 +495,9 @@
     st.round = 1; st.phase = 'busy'; st.busyMsg = '正在想该问你什么…'; st.errs = []; st.bust = false;
     renderLevel(id);
     window.API.ask(sysForOf(id), '请按规则给出这一轮的追问。').then(function (res) {
-      if (res && !res._failed && (res.ask || res.question)) {
-        st.pendingQ = res.ask || res.question;
+      var c = canonReply(res);
+      if (c && c.ask) {
+        st.pendingQ = c.ask;
         st.offline = false;
       } else {
         st.pendingQ = localQuestion(L, st);
@@ -530,8 +549,9 @@
     st.phase = 'busy'; st.busyMsg = '正在读你的回答…'; save(); renderLevel(id);
     window.API.ask(sysForOf(id), '他刚回答完，请判定，并给出下一问。').then(function (res) {
       var v, evidence, ask, missing, offline = false;
-      if (res && !res._failed && res.verdict) {
-        v = normVerdict(res.verdict); evidence = res.evidence || ''; ask = res.ask || res.question || ''; missing = res.missing || '';
+      var c = canonReply(res);
+      if (c) {
+        v = c.verdict; evidence = c.evidence; ask = c.ask; missing = c.missing;
       } else {
         var fb = L.fallback(id === 'level1' ? S.levels.level1 : (id === 'level2' ? S.levels.level2 : (id === 'level3' ? S.levels.level3 : S.levels.level4)), st.round, text);
         v = fb.verdict; missing = fb.missing; evidence = ''; ask = ''; offline = true;
@@ -560,7 +580,8 @@
       if ($('nextq')) $('nextq').onclick = function () {
         st.phase = 'busy'; st.busyMsg = '正在想下一问…'; save(); renderLevel(L.id);
         window.API.ask(sysForOf(L.id), '请给出下一问。').then(function (r) {
-          if (r && !r._failed && (r.ask || r.question)) { st.pendingQ = r.ask || r.question; st.offline = false; }
+          var c = canonReply(r);
+          if (c && c.ask) { st.pendingQ = c.ask; st.offline = false; }
           else { st.pendingQ = localQuestion(L, st); st.offline = true; }
           st.phase = 'ask'; save(); renderLevel(L.id);
         });
