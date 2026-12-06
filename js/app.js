@@ -456,7 +456,7 @@
     st.errs = errs;
     save();
     if (errs.length) { renderLevel(id); return; }
-    st.round = 1; st.phase = 'busy'; st.busyMsg = '正在想该问你什么…'; st.errs = [];
+    st.round = 1; st.phase = 'busy'; st.busyMsg = '正在想该问你什么…'; st.errs = []; st.bust = false;
     renderLevel(id);
     window.API.ask(sysForOf(id), '请按规则给出这一轮的追问。').then(function (res) {
       if (res && !res._failed && (res.ask || res.question)) {
@@ -498,7 +498,7 @@
       if ($('send')) $('send').onclick = function () { replyLevel(L.id); };
     }, 0);
     return '<div class="card"><h2>有人问你一句</h2>' +
-      (st.offline ? '<div class="hint">网络没连上，这题是本地规则问的，会比正常粗一些。</div>' : '') +
+      (st.offline ? '<div class="hint">这次没连上模型（可能是免费接口在限流），这题是本地规则问的，会比正常粗一些。想更稳可以在设置里填自己的 key。</div>' : '') +
       '<div class="quote">' + esc(st.pendingQ) + '</div>' +
       '<textarea id="reply" class="big" placeholder="老实答，答不上来就说答不上来"></textarea>' +
       '<button id="send" class="primary">回答</button>' +
@@ -519,7 +519,7 @@
         v = fb.verdict; missing = fb.missing; evidence = ''; ask = ''; offline = true;
       }
       var h = st.history[st.history.length - 1];
-      h.verdict = v; h.missing = missing; h.ask = ask; h.offline = offline;
+      h.verdict = v; h.missing = missing; h.ask = ask; h.offline = offline; h.evidence = evidence;
       if (v === 'pass') {
         st.done = true; st.passed = true; st.phase = 'done';
         logIt(id, 'pass', st.round);
@@ -527,7 +527,7 @@
         st.phase = 'verdict'; st.bust = true;
         logIt(id, 'fail', st.round);
       } else {
-        st.round++; st.phase = 'verdict';
+        st.round++; st.phase = 'verdict'; st.bust = false;
       }
       save(); renderLevel(id);
     });
@@ -536,7 +536,7 @@
   function verdictView(L, st) {
     var h = st.history[st.history.length - 1];
     var v = h ? h.verdict : 'half';
-    var reject = v === 'reject' || st.round >= L.maxRounds;
+    var reject = v === 'reject' || !!st.bust;
     var color = v === 'pass' ? 'good' : (v === 'half' ? 'warn' : 'bad');
     setTimeout(function () {
       if ($('nextq')) $('nextq').onclick = function () {
@@ -552,8 +552,9 @@
     }, 0);
     return '<div class="card"><h2>判定</h2>' +
       '<div class="verdict ' + color + '">' + esc(verdictCN(v)) + '</div>' +
+      (h && h.evidence ? '<div class="quote">你原话里接住的是这一句：「' + esc(h.evidence) + '」</div>' : '') +
       (h && h.missing ? '<div class="missing">' + esc(h.missing) + '</div>' : '') +
-      (h && h.offline ? '<div class="meter">网络没连上，这条判定是本地规则给的，可能比正常更粗。</div>' : '') +
+      (h && h.offline ? '<div class="meter">这次没连上模型（可能是免费接口在限流），这条判定是本地规则给的，可能比正常更粗。</div>' : '') +
       (reject ? '<div class="hint big-hint">' + esc(L.stuckHint) + '</div>' +
         '<button id="redo" class="primary">重做这一关</button>'
         : '<button id="nextq" class="primary">继续</button>') +
@@ -564,8 +565,11 @@
       if ($('tonext')) $('tonext').onclick = function () { location.hash = '#' + nextAfter(L.id); };
       if ($('redo')) $('redo').onclick = function () { redoLevel(L.id); };
     }, 0);
+    var lastEv = '';
+    for (var i = st.history.length - 1; i >= 0; i--) { if (st.history[i].evidence) { lastEv = st.history[i].evidence; break; } }
     return '<div class="card done"><h2>' + esc(L.nav) + ' 通过</h2>' +
       '<p>你交了作业，被追问 ' + st.history.length + ' 轮才过。没被问住过的答案，不算过关——这正是这关要的东西。</p>' +
+      (lastEv ? '<div class="quote">这一关你接住的原话：「' + esc(lastEv) + '」</div>' : '') +
       '<div class="artifact"><b>你的产出</b><pre>' + esc(L.buildHw(S.levels[L.id])) + '</pre></div>' +
       (L.stuckHint ? '<div class="small tipbox">这关的卡点，记住这一句：' + esc(L.stuckHint) + '</div>' : '') +
       '<button id="tonext" class="primary">下一关</button>' +
@@ -575,6 +579,7 @@
     var items = st.history.map(function (h, i) {
       return '<div class="hitem"><span class="hq">第' + (i + 1) + '轮</span>' +
         '<div class="hqa">问：' + esc(h.q) + '</div><div class="hqa">答：' + esc(h.a) + '</div>' +
+        (h.evidence ? '<div class="hqa">他接住的原话：' + esc(h.evidence) + '</div>' : '') +
         (h.verdict ? '<div class="hv ' + (h.verdict === 'pass' ? 'good' : (h.verdict === 'half' ? 'warn' : 'bad')) + '">' + esc(verdictCN(h.verdict)) + '</div>' : '') +
         '</div>';
     }).join('');
@@ -582,7 +587,7 @@
   }
   function redoLevel(id) {
     var st = S.levels[id];
-    st.round = 0; st.history = []; st.pendingQ = ''; st.phase = ''; st.done = false; st.passed = false; st.errs = [];
+    st.round = 0; st.history = []; st.pendingQ = ''; st.phase = ''; st.done = false; st.passed = false; st.errs = []; st.bust = false;
     save(); renderLevel(id);
   }
   function nextAfter(id) {
@@ -810,13 +815,19 @@
       return '<tr><td>' + esc(r.item) + '</td><td><span class="chip ' + cls + '">' + esc(r.ok) + '</span></td><td class="small">' + esc(r.note) + '</td></tr>';
     }).join('');
     return shell('cost', '<div class="card"><h2>成本账 · 一次调用多少钱、要等多久</h2>' +
-      '<p class="small">下面每个数都是 2026-12-06 在真机实测出来的，不是估的。实测记录：' + esc((C._meta || {}).source_file || '') + '</p>' +
+      '<p class="small">下面每个数都是在真机实测出来的，不是估的（2026-12-06 初测，2026-12-07 复测）。实测记录：' + esc((C._meta || {}).source_file || '') + '</p>' +
       '<div class="grid3">' +
       '<div class="stat"><div class="k">一次调用（付费）</div><div class="v">¥' + esc(pd.per_call_rmb || '0.0016') + '</div><div class="small">¥' + esc(pd.fx) + '/美元，按实测 token 量算</div></div>' +
       '<div class="stat"><div class="k">答一次要等</div><div class="v">' + esc(l.avg) + ' 秒</div><div class="small">成功时 ' + esc(l.min) + '–' + esc(l.max) + ' 秒；带重试平均 ' + esc(l.with_retry_avg) + ' 秒</div></div>' +
       '<div class="stat"><div class="k">四关跑完</div><div class="v">¥' + esc(pd.four_levels_rmb || '0.03–0.05') + '</div><div class="small">' + esc(pd.four_levels_calls) + '，按平均打回 1.2 次算</div></div>' +
       '</div>' +
-      '<div class="card mini"><div class="small">免费无 key 接口（pollinations）实测：第一下就成 <b>' + esc((f.single_try || {}).success) + '/' + esc((f.single_try || {}).samples) + '</b>（' + esc((f.single_try || {}).rate) + '）；给它 3 次重试、每次隔 1.2 秒，成 <b>' + esc((f.with_retry || {}).success) + '/' + esc((f.with_retry || {}).samples) + '</b>（' + esc((f.with_retry || {}).rate) + '）。失败码以 HTTP 402 为主，不是你的代码坏了。</div>' +
+      (function(){ var r = C.real_round || {}; if (!r.ask_sec) return '';
+        return '<div class="card mini"><div class="small"><b>一整轮的真实体感（' + esc(r.measured_at) + ' 实测）：</b>追问 ' +
+          esc(r.ask_sec) + ' 秒，答完到出判定 ' + esc(r.verdict_sec) + ' 秒，一轮合计 ' + esc(r.round_total_sec) + ' 秒' +
+          (r.fallback_used ? '（这一轮走了本地兜底）' : '（这一轮真的调通了模型）') + '。' + esc(r.note) + '</div></div>';
+      })() +
+      '<div class="warnbar"><b>免费接口有硬限流：同一台机器每 45 秒只给 1 次回复。</b>' + esc((f.hard_limit || {}).consequence || '') + '</div>' +
+      '<div class="card mini"><div class="small">实测过程：' + esc((f.hard_limit || {}).evidence || '') + '</div>' +
       '<div class="small" style="margin-top:6px">' + esc(f.note || '') + '</div></div>' +
       '<table class="tbl"><thead><tr><th>功能</th><th>能不能做</th><th>说明</th></tr></thead><tbody>' + can + '</tbody></table>' +
       '<p class="small">「不能」的两项都因为同一个原因：这是纯静态页，没有服务器。记录只能存在你这台机器的浏览器里，靠「导出记录」带走。</p></div>');
