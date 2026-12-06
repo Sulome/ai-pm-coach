@@ -789,13 +789,14 @@
         '<div class="small">' + esc(j.company) + ' · ' + esc(j.city || '杭州') + ' · 发布 ' + esc(j.publish || '—') +
         ' · <b>' + esc(j.gateLabel) + '</b></div>' +
         '<div class="quote">' + esc(j.note) + '</div>' +
+        (j.stuck ? '<div class="stuck"><b>卡在：</b>' + esc(j.stuck) + '</div>' : '') +
         '<details class="src"><summary>JD 原文</summary><div class="jd">' + esc(j.jd || '').replace(/\n/g, '<br>') + '</div>' +
         '<div class="jd"><b>要求：</b>' + esc(j.req || '').replace(/\n/g, '<br>') + '</div></details>' +
         '</div>';
     }).join('');
 
     return shell('jobs', '<div class="card"><h2>' + esc((D._meta || {}).title || '筛岗') + '</h2>' +
-      '<div class="warnbar">' + esc((D._meta || {}).honest_note || '') + '<br>' + esc((D._meta || {}).warning || '') + '</div>' +
+      '<div class="warnbar">' + esc((D._meta || {}).honest_note || '') + '<br>' + esc((D._meta || {}).priority_note || '') + '<br>' + esc((D._meta || {}).warning || '') + '</div>' +
       '<p class="small">来源：' + esc((D._meta || {}).source || '') + '。共 ' + all.length + ' 条，当前筛出 ' + list.length + ' 条。</p>' +
       '<div class="label">门槛</div><div class="chips">' + JOB_GROUPS.map(function (g) {
         return '<span class="chip pick' + (jobFilter.gate === g ? ' on' : '') + '" data-gate="' + g + '">' + g + '</span>';
