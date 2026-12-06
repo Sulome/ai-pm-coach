@@ -95,6 +95,15 @@
     if (/pass|接住/.test(v)) return 'pass';
     return 'half';
   }
+  /* 引用原话必须真的是用户答案里的一截，否则不显示——不许模型自己编一句「你原话」 */
+  function evOK(ev, ans) {
+    if (!ev || !ans) return false;
+    var norm = function(x){ return String(x).replace(/[\s\u3000，。、；：！？,.;:!?"'“”‘’（）()《》<>【】\[\]…—-]/g, ''); };
+    var e = norm(ev), a = norm(ans);
+    if (e.length < 4) return false;
+    return a.indexOf(e) >= 0;
+  }
+
   function verdictCN(v) { return v === 'pass' ? '接住' : (v === 'half' ? '半接住' : '没接住'); }
 
   /* ---------- 路由 ---------- */
@@ -164,8 +173,8 @@
     if (!(p.prove || '').trim()) errs.push('第 3 句还空着：做完能证明你会了哪件事。先随便写一句，后面能改。');
     return errs;
   }
-  /* 第一层 1-2 过关规则：产品经理 2026-12-07 定。
-     第二栏 ≥12 字、不许以「我/熟悉/了解/掌握」开头、不许是「做过+年限」；
+  /* 第一层 1-2 过关规则（产品经理 2026-12-07 定）：
+     第二栏 ≥10 字、不许以「我/熟悉/了解/掌握」开头、不许是「做过/负责过/参与过+年限」；
      第三栏 ≥20 字；三栏不许空。正则判不了语义的一律放行，宁可漏不可误杀。 */
   function checkL12() {
     var errs = [];
@@ -174,13 +183,14 @@
       var sk = (r.skill || '').trim(), tk = (r.talk || '').trim();
       if (!sk) { errs.push('第 ' + n + ' 行还没填「证明了什么能力」。'); }
       else {
-        if (sk.length < 12) errs.push('第 ' + n + ' 行能力栏太短，写清到底证明了什么。');
+        if (sk.length < 10) errs.push('第 ' + n + ' 行能力栏太短，写清到底证明了什么。');
         if (/^(我|熟悉|了解|掌握)/.test(sk))
           errs.push('第 ' + n + ' 行是从「我」「熟悉」「了解」「掌握」开头的——那是自我介绍，不是能力。');
         var _yearRe = /(\d|零|一|二|三|四|五|六|七|八|九|十|两)\s*年/;
-        if (sk.length < 20 && /(做过|做了|干了|负责过|参与过|担任)/.test(sk) && _yearRe.test(sk))
+        // 只看句式，不看语义：出现「做过/负责过/参与过 + 年限」就打回（产品经理拍板）
+        if (/(做过|做了|干了|负责过|参与过|担任)/.test(sk) && _yearRe.test(sk))
           errs.push('第 ' + n + ' 行是「做过/负责过 + 年限」，简历上已经有了，换个说法讲能力。');
-        else if (sk.length < 20 && _yearRe.test(sk))
+        else if (_yearRe.test(sk) && sk.length < 15)
           errs.push('第 ' + n + ' 行只写了年限和岗位，没说这让你具备了哪种能力。');
       }
       if (!tk) errs.push('第 ' + n + ' 行「面试时你会怎么讲」还空着。');
@@ -527,7 +537,7 @@
         v = fb.verdict; missing = fb.missing; evidence = ''; ask = ''; offline = true;
       }
       var h = st.history[st.history.length - 1];
-      h.verdict = v; h.missing = missing; h.ask = ask; h.offline = offline; h.evidence = evidence;
+      h.verdict = v; h.missing = missing; h.ask = ask; h.offline = offline; h.evidence = evOK(evidence, text) ? evidence : '';
       if (v === 'pass') {
         st.done = true; st.passed = true; st.phase = 'done';
         logIt(id, 'pass', st.round);
