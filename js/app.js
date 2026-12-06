@@ -177,8 +177,11 @@
         if (sk.length < 12) errs.push('第 ' + n + ' 行能力栏太短，写清到底证明了什么。');
         if (/^(我|熟悉|了解|掌握)/.test(sk))
           errs.push('第 ' + n + ' 行是从「我」「熟悉」「了解」「掌握」开头的——那是自我介绍，不是能力。');
-        if (/(做过|做了|干了|负责过|参与过|担任)/.test(sk) && /(\d|[一二三四五六七八九十两]+)\s*年/.test(sk))
+        var _yearRe = /(\d|零|一|二|三|四|五|六|七|八|九|十|两)\s*年/;
+        if (sk.length < 20 && /(做过|做了|干了|负责过|参与过|担任)/.test(sk) && _yearRe.test(sk))
           errs.push('第 ' + n + ' 行是「做过/负责过 + 年限」，简历上已经有了，换个说法讲能力。');
+        else if (sk.length < 20 && _yearRe.test(sk))
+          errs.push('第 ' + n + ' 行只写了年限和岗位，没说这让你具备了哪种能力。');
       }
       if (!tk) errs.push('第 ' + n + ' 行「面试时你会怎么讲」还空着。');
       else if (tk.length < 20) errs.push('第 ' + n + ' 行面试那句话不到 20 字，说给不懂你行业的人听。');
@@ -725,12 +728,18 @@
     while (t.length % 4) t += '=';
     return decodeURIComponent(escape(atob(t)));
   }
+  function passedList() {
+    return ['level1', 'level2', 'level3', 'level4'].map(function (k, i) {
+      return S.levels[k].done ? '关 ' + (i + 1) : '';
+    }).filter(Boolean);
+  }
   function sharePayload() {
     var pb = S.layer3.p33.blocks || [];
     return {
       t: (S.layer3.p33.title || S.layer3.p31.one || '').trim(),
       l: (S.layer3.p33.link || '').trim(),
-      b: [0, 1, 2, 3].map(function (i) { return (pb[i] && pb[i].text || '').trim(); })
+      b: [0, 1, 2, 3].map(function (i) { return (pb[i] && pb[i].text || '').trim(); }),
+      p: passedList()
     };
   }
   function shareURL() {
@@ -749,13 +758,23 @@
       return '<div class="blkbox"><div class="btitle">' + esc(TITLES[i]) + '</div>' +
         '<div class="quote">' + esc(t || '（这一块没写）') + '</div></div>';
     }).join('');
+    var done = (d.p || []).filter(Boolean);
+    var missing = ['关 1', '关 2', '关 3', '关 4'].filter(function (k) { return done.indexOf(k) < 0; });
+    var status;
+    if (!(d.p instanceof Array))
+      status = '<p class="small">这条链接里没带完成状态（是早期生成的），四关过没过以本人说的为准。</p>';
+    else if (missing.length === 0)
+      status = '<p class="small">四关都过了。</p>';
+    else
+      status = '<p class="small">这份还没跑完：还差' + esc(missing.join('、')) + '。</p>';
     $('nav').innerHTML = '';
     $('stage').innerHTML = '<div class="card hero"><h1>' + esc(d.t || 'AI 产品经理作品页') + '</h1>' +
       '<p class="lead">这个人把一件事从头想到尾：判断该不该用 AI、拆开流程、用样本测出它怎么坏、知道它最可能死在哪。</p>' +
       (d.l ? '<a class="primary btn" href="' + esc(d.l) + '" target="_blank" rel="noopener">打开他做的东西</a>'
            : '<p class="small">（没附成品链接）</p>') +
+      status +
       '</div>' + blocks +
-      '<div class="card mini"><p class="small">这一页由「AI 产品经理陪练」生成。四关都经过追问，答不上来的没算过。</p></div>';
+      '<div class="card mini"><p class="small">这一页由「AI 产品经理陪练」生成。</p></div>';
   }
 
   function renderL33() {
@@ -781,9 +800,14 @@
       if ($('exp33')) $('exp33').onclick = exportText;
       if ($('share33')) $('share33').onclick = function () {
         var url = shareURL();
+        var pd = passedList();
+        var tip = pd.length === 4 ? ''
+          : '<div class="warnbar">四关还没跑完，<b>现在这条别发给面试官</b>——他点开会看到「这份还没跑完：还差' +
+            esc(['关 1', '关 2', '关 3', '关 4'].filter(function (k) { return pd.indexOf(k) < 0; }).join('、')) +
+            '」。自己先预览没问题。</div>';
         $('sharebox').innerHTML = '<p class="label">把这条发给面试官，他点开就是你这一页（只读，改不了）：</p>' +
           '<input class="in" id="shareurl" readonly value="' + esc(url) + '">' +
-          '<button id="copyshare" class="primary">复制这条链接</button>';
+          '<button id="copyshare" class="primary">复制这条链接</button>' + tip;
         $('copyshare').onclick = function () {
           var i = $('shareurl'); i.select();
           var done = false;
