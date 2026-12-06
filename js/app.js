@@ -99,7 +99,12 @@
 
   /* ---------- 路由 ---------- */
   function go() {
-    var id = (location.hash || '#home').slice(1);
+    var raw = (location.hash || '#home').slice(1);
+    var q = raw.indexOf('?');
+    var query = q >= 0 ? raw.slice(q + 1) : '';
+    var id = q >= 0 ? raw.slice(0, q) : raw;
+    if (id === '3-3' && query.indexOf('d=') >= 0) return renderL33Share(query);
+
     if (id === 'home' || !id) return renderHome();
     if (id === 'jobs') return renderJobs();
     if (id === 'cost') return renderCost();
@@ -711,6 +716,48 @@
       '<div id="e32"></div><button id="b32" class="primary">检查一下</button></div>');
   }
 
+  /* ---------- 3-3 作品页：生成可发出去的只读链接 ---------- */
+  function b64enc(str) {
+    return btoa(unescape(encodeURIComponent(str))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+  function b64dec(str) {
+    var t = str.replace(/-/g, '+').replace(/_/g, '/');
+    while (t.length % 4) t += '=';
+    return decodeURIComponent(escape(atob(t)));
+  }
+  function sharePayload() {
+    var pb = S.layer3.p33.blocks || [];
+    return {
+      t: (S.layer3.p33.title || S.layer3.p31.one || '').trim(),
+      l: (S.layer3.p33.link || '').trim(),
+      b: [0, 1, 2, 3].map(function (i) { return (pb[i] && pb[i].text || '').trim(); })
+    };
+  }
+  function shareURL() {
+    return location.origin + location.pathname + '#3-3?d=' + b64enc(JSON.stringify(sharePayload()));
+  }
+  function renderL33Share(query) {
+    var d = {};
+    try { d = JSON.parse(b64dec(query.split('d=')[1].split('&')[0])); } catch (e) { d = null; }
+    if (!d) {
+      return shell('3-3', '<div class="card"><h2>这个链接不完整</h2>' +
+        '<p class="small">链接可能被聊天软件截断了。让对方重新发一次完整的。</p></div>');
+    }
+    var TITLES = ['我判断了什么需求值得做', '我怎么把它拆开、哪一格不交给模型',
+      '我用样本测出了它怎么坏', '我知道它最可能死在哪、我怎么发现'];
+    var blocks = (d.b || []).map(function (t, i) {
+      return '<div class="blkbox"><div class="btitle">' + esc(TITLES[i]) + '</div>' +
+        '<div class="quote">' + esc(t || '（这一块没写）') + '</div></div>';
+    }).join('');
+    $('nav').innerHTML = '';
+    $('stage').innerHTML = '<div class="card hero"><h1>' + esc(d.t || 'AI 产品经理作品页') + '</h1>' +
+      '<p class="lead">这个人把一件事从头想到尾：判断该不该用 AI、拆开流程、用样本测出它怎么坏、知道它最可能死在哪。</p>' +
+      (d.l ? '<a class="primary btn" href="' + esc(d.l) + '" target="_blank" rel="noopener">打开他做的东西</a>'
+           : '<p class="small">（没附成品链接）</p>') +
+      '</div>' + blocks +
+      '<div class="card mini"><p class="small">这一页由「AI 产品经理陪练」生成。四关都经过追问，答不上来的没算过。</p></div>';
+  }
+
   function renderL33() {
     var ready = artifactReady();
     var TITLES = ['我判断了什么需求值得做', '我怎么把它拆开、哪一格不交给模型',
@@ -732,6 +779,19 @@
         };
       });
       if ($('exp33')) $('exp33').onclick = exportText;
+      if ($('share33')) $('share33').onclick = function () {
+        var url = shareURL();
+        $('sharebox').innerHTML = '<p class="label">把这条发给面试官，他点开就是你这一页（只读，改不了）：</p>' +
+          '<input class="in" id="shareurl" readonly value="' + esc(url) + '">' +
+          '<button id="copyshare" class="primary">复制这条链接</button>';
+        $('copyshare').onclick = function () {
+          var i = $('shareurl'); i.select();
+          var done = false;
+          try { done = document.execCommand('copy'); } catch (e) { done = false; }
+          if (!done && navigator.clipboard) { navigator.clipboard.writeText(url); done = true; }
+          $('copyshare').textContent = done ? '已复制' : '手动选中上面那条复制';
+        };
+      };
     }, 0);
     var allFilled = keys.every(function (k, i) { return S.levels[k].done && (pb[i] && (pb[i].text || '').trim()); });
     return shellWrap('3-3', '<div class="card"><h2>第三层 3-3 · 作品页</h2>' +
@@ -750,6 +810,8 @@
           '<input class="in" id="blk' + i + '" placeholder="一句原话 + 一个数字/物件" value="' + esc(v) + '"></div>';
       }).join('') +
       '<button id="exp33" class="primary">导出成一段文字</button>' +
+      '<button id="share33" class="primary">生成分享链接</button>' +
+      '<div id="sharebox"></div>' +
       '<p class="small">' + (allFilled && S.layer3.p33.link ? '四块齐了，也附了链接——可以发了。' : '导出后可以粘到简历或发给 HR；链接空着也能发，但作品页顶部会显示「未附成品链接」。') + '</p>' +
       '</div>');
   }
