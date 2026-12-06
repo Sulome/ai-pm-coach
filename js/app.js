@@ -644,9 +644,12 @@
     return ['level1', 'level2', 'level3', 'level4'].every(function (k) { return S.levels[k].done; });
   }
   var L3Q = [
-    ['你有没有发现过一个别人没注意到的用户问题？', '不是「我发现大家都要退货」，而是「我发现定制品退货这一条，客服自己也说不清」'],
-    ['你有没有在信息不充分时，独立做过一个产品判断？', '我说这个功能不用 AI，因为答案能提前写出来——当时没人同意，我拿了 20 条样本证明'],
-    ['你有没有因为真实证据，推翻过自己原来的方案？', '我原以为它会答错在语气，20 条跑完发现它错在分不清商品类型']
+    ['你有没有发现过一个别人没注意到的用户问题？',
+     '不是「我发现大家都要退货」，而是「我发现定制品退货这一条，客服自己也说不清，得先问是不是定制品——这个区别没人写进话术里」'],
+    ['你有没有在信息不充分时，独立做过一个产品判断？',
+     '我说这个功能不用 AI，因为答案能提前写出来——当时团队里没人同意，我拿了 20 条真实问法跑了一遍，证明规则就够'],
+    ['你有没有因为真实证据，推翻过自己原来的方案？',
+     '我原以为它会答错在语气上，把 20 条样本跑完才发现，它错的全是分不清普通商品和定制品这一类，语气上一条都没错']
   ];
 
   function l31Errs(p) {
@@ -656,7 +659,8 @@
       if (p.one.length > 80) e.push('一句话版本 ' + p.one.length + ' 字，超过 80，简历项目栏放不下。');
       if (!/(做|搭|写|测|跑|拆|定|改|上线|交|判|拆|设计)/.test(p.one)) e.push('一句话版本里没看到具体产出，说清你到底做了个什么。');
     }
-    var three = p.three.filter(Boolean);
+    var three = p.three.filter(function (x) { return (x || '').trim(); });
+    if (three.length < 2) e.push('三句话版本至少写 2 句。正文说「宁可只写两句」，但只写一句等于没交代——面试官问下去你还是只有一句话。');
     three.forEach(function (t, i) {
       if (t.length > 60) e.push('第 ' + (i + 1) + ' 句 ' + t.length + ' 字，超过 60。');
     });
@@ -702,6 +706,8 @@
     }, 0);
     return shellWrap('3-1', '<div class="card"><h2>第三层 3-1 · 简历怎么讲</h2>' +
       '<p class="brief">把前面填的东西拼成简历上能写的一段。原料是自动带出来的，不用再填一遍。</p>' +
+      bodyMd('l31') +
+      '<div class="demoNote">正文里那句「20 条样本测下来，错的从 7 条降到 3 条」是<b>格式示范，不是你的数据</b>。你的数字必须是你自己真跑出来的——写不出来就写「还没测」，别照抄这句。</div>' +
       '<div class="srcbox"><b>你的三段经历（来自第一层 1-2）</b>' +
       rows.map(function (r) { return '<div class="small">· ' + esc(r) + '</div>'; }).join('') +
       '<b>四关成果</b>' + ev.map(function (r) { return '<div class="small">· ' + esc(r) + '</div>'; }).join('') + '</div>' +
@@ -741,6 +747,7 @@
     }, 0);
     return shellWrap('3-2', '<div class="card"><h2>第三层 3-2 · 面试三问</h2>' +
       '<p class="brief">这三问最像真面试官，先把答案预备好，别到时候现编。每题下面那行是「怎么答才算具体」，不是答案。</p>' +
+      bodyMd('l32') +
       L3Q.map(function (q, i) {
         return '<div class="qbox"><div class="qtitle">' + (i + 1) + '. ' + esc(q[0]) + '</div>' +
           '<div class="qeg">' + esc(q[1]) + '</div>' +
@@ -851,6 +858,7 @@
     var allFilled = keys.every(function (k, i) { return S.levels[k].done && (pb[i] && (pb[i].text || '').trim()); });
     return shellWrap('3-3', '<div class="card"><h2>第三层 3-3 · 作品页</h2>' +
       '<p class="brief">这一页是整站的终点。四块都有内容、附上成品链接，就能发给面试官了。</p>' +
+      bodyMd('l33') +
       (ready ? '<div class="okbar">四关都过了。把四块各写一句，就是能发出去的页面。</div>'
         : '<div class="warnbar">还差：' + missing.join('、') + '。先把四关跑完，这一页才算真东西——现在也能填，但先别发给人看。</div>') +
       '<p class="label">标题（发给面试官第一眼看到的）</p>' +
@@ -867,7 +875,7 @@
       '<button id="exp33" class="primary">导出成一段文字</button>' +
       '<button id="share33" class="primary">生成分享链接</button>' +
       '<div id="sharebox"></div>' +
-      '<p class="small">' + (allFilled && S.layer3.p33.link ? '四块齐了，也附了链接——可以发了。' : '导出后可以粘到简历或发给 HR；链接空着也能发，但作品页顶部会显示「未附成品链接」。') + '</p>' +
+      '<p class="small">' + (allFilled && S.layer3.p33.link ? '四块齐了，也附了链接——可以发了。' : '导出后可以粘到简历或发给 HR；链接空着也能发，但作品页顶部会显示「（没附成品链接）」。') + '</p>' +
       '</div>');
   }
   function shellWrap(id, inner) { shell(id, inner); }
