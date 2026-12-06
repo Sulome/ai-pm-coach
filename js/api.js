@@ -64,7 +64,12 @@ window.API = (function(){
           return obj;
         }
         lastErr = 'badformat';
-      } catch(e){ lastErr = e.message || 'error'; }
+      } catch(e){
+        lastErr = e.message || 'error';
+        // 免费接口的 402/429/503 是「每 45 秒 1 次」的硬限流，重试只会更慢，立刻落兜底
+        if (cfg.kind === 'free' && /http(402|429|503)/.test(lastErr))
+          return { _failed: true, _source: cfg.kind, _err: 'ratelimit' };
+      }
       if (i < RETRY) await new Promise(function(r){ setTimeout(r, GAP); });
     }
     return { _failed: true, _source: cfg.kind, _err: lastErr };
