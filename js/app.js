@@ -269,14 +269,18 @@
     return shellWrap('1-2', '<div class="card"><h2>第一层 1-2 · 你的底牌是什么</h2>' + bodyMd('l12') +
       '<div class="actpad"><p class="actitle">这一层的过关动作：三行，一行一行翻</p>' +
       '<p class="brief">每行填两栏：这段经历证明了什么能力、面试时你会怎么讲。填完第三层自动带出，不用再写一遍。</p>' +
+      '<div class="antiNote"><b>第三栏先看一个反例</b>，别照这个写：<br>' +
+      '「我做过三年版图设计」——这句话面试官只会接着问「那你现在能干什么」，你还得当场再想一遍。<br>' +
+      '它读起来像简历第一行，不像答案。' +
+      '<div class="small">不给你正例，是因为这一栏正例一给就会被照抄，而它是全站唯一抄不过去的一栏——面试时那几句话必须是你自己的。</div></div>' +
       names.map(function (n, i) {
         var r = p.rows[i] || { skill: '', talk: '' };
         return '<div class="rowbox"><div class="rname">' + esc(n) + '</div>' +
           '<div class="hintline">' + esc(hints[i]) + '</div>' +
           '<p class="label">这段经历证明了什么能力</p>' +
           '<input class="in" data-i="' + i + '" data-f="skill" placeholder="写能力，不写岗位（例：在错一个就废的场景里待过，习惯先想清楚错在哪）" value="' + esc(r.skill) + '">' +
-          '<p class="label">面试时你会怎么讲（一句话）</p>' +
-          '<input class="in" data-i="' + i + '" data-f="talk" placeholder="说给一个不懂你行业的人听" value="' + esc(r.talk) + '">' +
+          '<p class="label">面试时你会怎么讲（一句话，至少 20 字）</p>' +
+          '<input class="in" data-i="' + i + '" data-f="talk" placeholder="说给一个不懂你行业的人听：这段经历让你能替他解决什么" value="' + esc(r.talk) + '">' +
           '</div>';
       }).join('') +
       '<div id="e12" class="errbox"></div>' +
