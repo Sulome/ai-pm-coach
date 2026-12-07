@@ -138,16 +138,19 @@
   /* ============ 关 3 ============ */
   window.RULES.level3 = {
     id: 'level3', nav: '关 3', title: '关 3 · 错的那部分错成什么样',
-    brief: '写一组样本，每条标「对」或「错」。错（坏样本）至少 4 条。每条错要写出它错成了什么样子。',
-    formType: 'samples', maxRounds: 3, minBad: 4, minSamples: 8,
+    brief: '抄 20 条真实样本，每条标「对」或「错」。错（坏样本）至少 4 条。每条错要写出它错成了什么样子。',
+    formType: 'samples', maxRounds: 3, minBad: 4, minSamples: 20,
     precheck: function (hw) {
       var errs = [];
       var has = hw.samples.filter(function (s) { return (s.input || '').trim(); });
-      if (has.length < 8) errs.push('至少写 8 条样本。少于 8 条，测出来的东西说明不了任何问题。');
+      if (has.length < 20) errs.push('现在写了 ' + has.length + ' 条，正文要的是 20 条。少于 20 条，「错了几条」这个数就没有可比性——改一次提示词再跑，你分不清是变好了还是这批题太简单。');
       var bad = hw.samples.filter(function (s) { return s.input && s.label === 'bad'; });
       if (bad.length < 4) errs.push('坏样本只有 ' + bad.length + ' 条，这个数量测不出任何东西。补到 4 条再来。');
-      bad.forEach(function (s, i) {
-        if ((s.actual || '').trim().length < 4) errs.push('你标成错的那条，得写出它错成了什么样子——它嘴里出来的是哪句话。');
+      bad.forEach(function (s) {
+        if ((s.actual || '').trim().length < 4) {
+          var no = hw.samples.indexOf(s) + 1;
+          errs.push('第 ' + no + ' 条标了「错」，但没写它错成了什么样——它嘴里出来的是哪句话？');
+        }
       });
       return errs;
     },
