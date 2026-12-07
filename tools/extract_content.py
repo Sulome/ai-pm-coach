@@ -11,8 +11,8 @@ FILES = {
     'l12': '第一层1-2底牌页正文-v2-20261207.md',
     'level1': '关1讲解正文-v3-20261207.md',
     'level2': '关2讲解正文-v2-20261207.md',
-    'level3': '关3讲解正文-v3-20261207.md',
-    'level4': '关4讲解正文-v2-20261207.md',
+    'level3': '关3讲解正文-v7-20261207.md',
+    'level4': '关4讲解正文-v3-20261207.md',
 }
 
 def read(name):
@@ -42,7 +42,7 @@ for k, f in FILES.items():
         actions[k] = block(s, '## 本关过关动作（页面显示）')
 
 # 第三层：三页写在同一份文档里，按「## 页 3-x」切段，再各抽正文
-L3_FILE = '第三层讲解正文-v1-20261207.md'
+L3_FILE = '第三层讲解正文-v4-20261207.md'
 _p = os.path.join(SRC, L3_FILE)
 if not os.path.exists(_p):
     sys.exit('缺文件: ' + _p)
