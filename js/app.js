@@ -24,8 +24,22 @@
       if (!raw) return JSON.parse(JSON.stringify(DEFAULT));
       var d = JSON.parse(raw);
       var m = JSON.parse(JSON.stringify(DEFAULT));
+      // 四关的数组字段（answers/steps/samples/risks）缺行就白屏，统一补齐到 DEFAULT 的行数。
+      var ARR = { level1: 'answers', level2: 'steps', level3: 'samples', level4: 'risks' };
       // 逐层合并，容错：老版本存下来的状态可能缺 p31/p32/p33，
       // 整块替换会让 3-1/3-2/3-3 读到 undefined 直接白屏。
+      if (d.levels) Object.keys(ARR).forEach(function (k) {
+        var got = d.levels[k] || {}, def = m.levels[k];
+        var key = ARR[k];
+        if (!Array.isArray(got[key]) || !got[key].length) return;
+        // 缺哪行补哪行，已有行不覆盖
+        var want = Math.max(def[key].length, got[key].length);
+        var arr = [];
+        for (var i = 0; i < want; i++) {
+          arr.push(got[key][i] || JSON.parse(JSON.stringify(def[key][i] || def[key][0])));
+        }
+        got[key] = arr;
+      });
       ['layer1', 'layer3'].forEach(function (k) {
         if (!d[k]) return;
         Object.keys(m[k]).forEach(function (sub) {
@@ -376,7 +390,7 @@
 
   function formJudge(L, st) {
     var h = L.tasks.map(function (t, i) {
-      var a = st.answers[i];
+      var a = st.answers[i] || { choice: '', reason: '' };
       return '<div class="task"><div class="task-text"><b>需求 ' + (i + 1) + '</b>' + esc(t.text) + '</div>' +
         '<div class="pick">' +
         '<button class="opt' + (a.choice === 'ai' ? ' on' : '') + '" data-i="' + i + '" data-c="ai">用 AI</button>' +
