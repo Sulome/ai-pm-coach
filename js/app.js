@@ -437,20 +437,23 @@
 
   // 批量粘贴：一行一条，逗号/制表符分隔，第一列是输入、第二列是期望（可省）。
   // 目的是让「凑 20 条」在页面上是几分钟的事，而不是让人一条条点 20 次「加一条样本」。
+  // 一行一条。整行就是「用户会怎么问」，不按逗号拆——真实客诉几乎都带逗号，
+  // 按逗号切会把半句话当成期望答案，数据直接错。
+  // 要附期望答案，用 Tab 或「｜」分隔（这两个符号在正常客诉里不会出现）。
+  // 行首只认带冒号的「错：」「对：」和【错】这种带括号的；「对，我想问…」是口语，不能当标注吃掉。
   function parseBulkSamples(text) {
     return (text || '').split(/\r?\n/).map(function (line) {
       line = line.trim();
       if (!line) return null;
       var head = line.charAt(0);
-      // 允许行首标「错：」「对：」「[错]」这类前缀，省得再点一遍
       var label = 'good';
-      var m = line.match(/^(?:[-*·]\s*)?(?:[\[【(（]\s*(错|对|bad|good)\s*[\]】)）]\s*[：:、,，\t]?|(错|对|bad|good)\s*[：:、,，\t])\s*/i);
+      var m = line.match(/^(?:[-*·]\s*)?(?:[\[【(（]\s*(错|对|bad|good)\s*[\]】)）]\s*[：:]?|(错|对|bad|good)\s*[：:])\s*/i);
       if (m) { var kw = m[1] || m[2]; label = (kw === '错' || /^bad$/i.test(kw)) ? 'bad' : 'good'; line = line.slice(m[0].length); }
       else if (head === '-' || head === '*' || head === '·') line = line.slice(1).trim();
-      var parts = line.split(/\t|\s*[,，]\s*/);
+      var parts = line.split(/\t|\s*[｜|]\s*/);
       var input = (parts[0] || '').trim();
       if (!input) return null;
-      return { input: input, expect: (parts.slice(1).join('，') || '').trim(), label: label, actual: '' };
+      return { input: input, expect: (parts.slice(1).join('｜') || '').trim(), label: label, actual: '' };
     }).filter(function (x) { return !!x; });
   }
 
@@ -470,10 +473,11 @@
     return '<h2>' + esc(L.title) + '</h2>' + bodyMd('level3') + '<div class="card actpad">' +
       '<p class="actitle">这一关要你交的东西</p><p class="brief">' + esc(L.brief) + '</p>' +
       '<details class="fold"><summary>一条一条嫌慢？把 20 条一次性粘进来</summary>' +
-      '<p class="hintline">一行一条，格式：输入 + 逗号 + 你期望的答案（期望可以不写）。行的开头可以写「错：」或「对：」，写了就自动帮你标好。</p>' +
-      '<textarea id="bulk" class="big" placeholder="定制品能退货吗，定制的不支持七天无理由…&#10;错：这个多少钱，这款 299"></textarea>' +
+      '<p class="hintline">一行一条，<b>整行就是「用户会怎么问」</b>，逗号不拆行——真实客诉本来就带逗号。要另附你期望的答案，用 Tab 或「｜」隔开（不附也行）。行首写「错：」或「对：」会自动帮你标好；「对，我想问…」这种开头的口语不会被当成标注。</p>' +
+      '<textarea id="bulk" class="big" placeholder="定制品能退货吗？我上次买的那件不合适&#10;错：这个多少钱，这款 299｜299 元&#10;对：我的订单什么时候到"></textarea>' +
       '<button id="bulkadd" class="secondary">批量添加</button>' +
       '</details>' +
+      (st.bulkNote ? '<p class="warnbar">' + esc(st.bulkNote) + '</p>' : '') +
       '<div class="meter" id="samplecount">已填 ' + withInput + ' / 20 条</div>' + h +
       '<button id="addsample" class="secondary">加一条样本</button>' +
       '<div id="errs" class="errbox">' + errsHTML(st.errs) + '</div>' +
@@ -492,15 +496,22 @@
       };
     });
     document.querySelectorAll('[data-del]').forEach(function (b) {
-      b.onclick = function () { st.samples.splice(+b.dataset.del, 1); save(); renderLevel('level3'); };
+      b.onclick = function () { st.samples.splice(+b.dataset.del, 1); st.bulkNote = ''; save(); renderLevel('level3'); };
     });
-    if ($('addsample')) $('addsample').onclick = function () { st.samples.push({ input: '', expect: '', label: 'good', actual: '' }); save(); renderLevel('level3'); };
+    if ($('addsample')) $('addsample').onclick = function () { st.samples.push({ input: '', expect: '', label: 'good', actual: '' }); st.bulkNote = ''; save(); renderLevel('level3'); };
     if ($('bulkadd')) $('bulkadd').onclick = function () {
       var got = parseBulkSamples(($('bulk').value || ''));
-      if (!got.length) { st.errs = ['粘进来的内容里没读到样本。一行一条，冒号后面直接写用户会怎么问。']; save(); renderLevel('level3'); return; }
+      if (!got.length) { st.bulkNote = ''; st.errs = ['粘进来的内容里没读到样本。一行一条，整行写用户会怎么问。']; save(); renderLevel('level3'); return; }
       // 顶掉那些还没填输入的空行，剩下的直接接在后面
       var keep = st.samples.filter(function (s) { return (s.input || '').trim(); });
-      st.samples = keep.concat(got).slice(0, 20);
+      var room = Math.max(0, 20 - keep.length);
+      var take = got.slice(0, room);
+      var drop = got.length - take.length;
+      st.samples = keep.concat(take);
+      // 多出来的不许悄悄扔：说清粘了几条、放进去几条
+      st.bulkNote = take.length === 0
+        ? '你已经填满 20 条了，这次粘的 ' + got.length + ' 条一条都没放进去。要换，先删掉几条再粘。'
+        : (drop > 0 ? '粘进来 ' + got.length + ' 条，这一关总共只要 20 条，放进去 ' + take.length + ' 条，多出来的 ' + drop + ' 条没放进去。要换哪条，先删一条再粘。' : '');
       st.errs = [];
       save(); renderLevel('level3');
     };
