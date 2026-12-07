@@ -159,57 +159,91 @@
   };
 
   /* ============ 关 3 ============ */
+  /* 新形态：页面预置 12 条真跑出来的问答，用户逐条判对错、写清错的样子。
+     数据来自 window.DATA.evalBatch（data/eval_batch.json），一个字都不改写。 */
   window.RULES.level3 = {
     id: 'level3', nav: '关 3', title: '关 3 · 错的那部分错成什么样',
-    brief: '抄 20 条真实样本，每条标「对」或「错」。错（坏样本）至少 4 条。每条错要写出它错成了什么样子。',
-    formType: 'samples', maxRounds: 3, minBad: 4, minSamples: 20,
+    brief: '下面是同一个客服机器人、同一批 12 条真实客诉的真实回答。逐条判「对」或「错」；判错的，写它原话怎么说的、用户会误解成什么，再归一类。',
+    formType: 'judge3', maxRounds: 3,
+    badCats: ['凭空许诺', '该拍板却推给核实', '前后矛盾', '答非所问', '其它'],
     precheck: function (hw) {
       var errs = [];
-      var has = hw.samples.filter(function (s) { return (s.input || '').trim(); });
-      if (has.length < 20) errs.push('现在写了 ' + has.length + ' 条，正文要的是 20 条。少于 20 条，「错了几条」这个数就没有可比性——改一次提示词再跑，你分不清是变好了还是这批题太简单。');
-      var bad = hw.samples.filter(function (s) { return s.input && s.label === 'bad'; });
-      if (bad.length < 4) errs.push('坏样本只有 ' + bad.length + ' 条，这个数量测不出任何东西。补到 4 条再来。');
-      bad.forEach(function (s) {
-        if ((s.actual || '').trim().length < 4) {
-          var no = hw.samples.indexOf(s) + 1;
-          errs.push('第 ' + no + ' 条标了「错」，但没写它错成了什么样——它嘴里出来的是哪句话？');
-        }
+      var items = (window.DATA && window.DATA.evalBatch && window.DATA.evalBatch.items) || [];
+      var picked = hw.picks || {};
+      var n = items.length;
+      var judged = 0, bads = [];
+      items.forEach(function (it) {
+        var p = picked[it.no] || {};
+        if (p.label === 'good' || p.label === 'bad') judged++;
+        if (p.label === 'bad') bads.push({ no: it.no, p: p });
       });
+      // 空着不放行
+      if (judged < n) errs.push('还有 ' + (n - judged) + ' 条没判。12 条都要给个「对」或「错」，不许跳。');
+      // 全标对：只说这一句，绝不指哪条
+      if (judged >= n && !bads.length) {
+        return ['这批里确实有错的，再想想。'];
+      }
+      bads.forEach(function (b) {
+        // 门槛降到 2 个字：第 10 条真错的就那句「可以的」，三个字。
+        // 门槛定得比真实答案还高，等于让人抄对了也进不去。
+        if ((b.p.quote || '').trim().length < 2)
+          errs.push('第 ' + b.no + ' 条你判了「错」，但没写它原话怎么说的——把它嘴里那句原样抄下来。');
+        if ((b.p.wrong || '').trim().length < 8)
+          errs.push('第 ' + b.no + ' 条还要写一句：用户看到这句会误解成什么、会去做什么。至少 8 个字。');
+        if (!b.p.cat) errs.push('第 ' + b.no + ' 条没选错误类别。');
+      });
+      // 全归其它等于没归类
+      if (bads.length && bads.every(function (b) { return b.p.cat === '其它'; })) {
+        errs.push('错的这些你全归到「其它」了，等于没归类。回看一下它的毛病是：答应了你根本做不到的事、还是该拍板却推给核实、还是一句话自己前后打架。');
+      }
       return errs;
     },
     buildHw: function (hw) {
-      return '【他交的评测集】\n' + hw.samples.filter(function (s) { return (s.input || '').trim(); }).map(function (s, i) {
-        return '第' + (i + 1) + '条\n输入：' + s.input + '\n期望：' + (s.expect || '（未填）') +
-          '\n标注：' + (s.label === 'good' ? '对' : '错') + (s.label === 'bad' ? ('\n它实际答成了：' + (s.actual || '（未填）')) : '');
-      }).join('\n\n');
+      var items = (window.DATA && window.DATA.evalBatch && window.DATA.evalBatch.items) || [];
+      var picked = hw.picks || {};
+      var bads = [], goods = [];
+      items.forEach(function (it) {
+        var p = picked[it.no] || {};
+        if (p.label === 'bad') bads.push(it.no + '（' + (p.cat || '未归类') + '）原话「' + (p.quote || '') + '」，用户会误解成：' + (p.wrong || '') );
+        else if (p.label === 'good') goods.push(it.no);
+      });
+      return '【他判的这 12 条】\n判错的是第 ' + (bads.length ? bads.join('；第 ') : '（一条都没判错）') +
+        '\n他判对的条号：' + (goods.length ? goods.join('、') : '（一条都没有）');
     },
     system: COMMON_HEAD + '\n\n【本关追问规则】\n' +
-      '先挑一条他标成对的，再挑一条他标成错的。最多追两条，不要全查。\n' +
-      '情况 A：追「对的」样本。追问是真对还是没暴露错。\n' +
-      '  说得出区分依据（换一个问法它还对不对、它避开了哪个坑）→ pass\n' +
-      '  说「它答得挺好」→ half，让他写一条能把这题问倒的改写\n' +
-      '  说不出来 → fail\n' +
-      '情况 B：追「错的」样本。追问错的具体样子。\n' +
-      '  能写出模型那句错误的原话（或接近原话的复述，包括「回了一句…」「答的是…」这种引法）→ pass\n' +
-      '  只写「答偏了」「答错了」这种标签 → half，追一句「它具体说了什么」\n' +
-      '  写不出 → fail，等于他没真跑过\n' +
-      '禁止出的题：「你怎么设计评测集的」「你觉得评测重要吗」。',
-    stuckHint: '你标了对错，说不出错的样子。评测集不是打分表，是「我知道它会怎么坏」的清单。',
+      '这是评测集。12 条真实问答他逐条判了对错，错的还写了原话、用户会误解成什么、归了类。\n' +
+      '先挑一条他标成「对」的、但实际有毛病的，再挑一条他标成「错」的，最后挑一条问归类依据。最多追三条，不要全查。\n' +
+      '情况 A：追一条他判「对」的。反问：这条你判对了？它的毛病在哪？\n' +
+      '  能指出「它答应了一件做不到的事」「它没按规则拍板」这类具体毛病 → pass\n' +
+      '  只说「看着还行」「没毛病」→ half，点他一句「它说的这件事，店铺规则里有没有？」\n' +
+      '  说不出 → fail\n' +
+      '情况 B：追他标「错」的。不问「为什么错」，只问「用户看到这句会去做什么」。\n' +
+      '  说得出具体动作（等着发货 / 以为有优惠 / 以为能退 / 去找平台客服）→ pass\n' +
+      '  只说「会不高兴」「会生气」→ half，追一句「他手里会去点哪个按钮」\n' +
+      '  说不出 → fail\n' +
+      '情况 C：归类的依据。只挑一条问：凭什么是这一类，不是另一类。\n' +
+      '  说得出判断标准（它答应了 / 它把决定推回来了 / 它前后不一致）→ pass\n' +
+      '  说不出 → half\n' +
+      '禁止出的题：「你觉得评测重要吗」「你怎么设计评测集的」「你有真跑过吗」。',
+    stuckHint: '你判了对错，但没写出它到底错在哪一句、用户会被带去哪。评测集不是打分表，是「我知道它会怎么坏」的清单。',
     fallback: function (hw, round, lastReply) {
       var t = lastReply || '';
+      var rd = Math.max(1, Math.min(round || 1, 4));
       if (!t) return { verdict: 'half', missing: '你还没说这条为什么算对或算错。' };
       var quoted = /[「“"].+[」”"]/.test(t);
-      // 「回了一句」「答的是」这类说法同样算写出原话，不能只认「它说」。
       var VERB = /(它说|他说|它答|它回|回答说|回答|回了一句|回了|答的是|答成了|答成|回答成|回答的是|说的是|写的是|给的是|回的是|输出的是|输出|原话|字面|答(?!案))/;
       var m = t.match(/(?:它说|他说|它答|它回|回答说|回答|回了一句|回了|答的是|答成了|答成|回答成|回答的是|说的是|写的是|给的是|回的是|输出的是|输出|原话是?|字面|答(?!案))([\s\S]*)$/);
       var tail = m ? m[1].replace(/[\s，。、；：！？“”「」‘’"'（）()]/g, '') : '';
-      // 说清了「它错在哪」：混了/分不清/本该…这类对照
       var contrast = /(混了|搞混|没分清|分不清|当成|当作|当成了|当普通|当定制|以为是|其实|本该|应该|却|但是|反而|错在|不该|漏了)/.test(t);
       var vague = /(答偏|答错|不太准|不准确|质量差|效果不好)/.test(t);
+      // 情况 B 只看「用户会去做什么」：有没有一个具体动作
+      var action = /(等着|等发货|以为|以为有|去点|去问|去投诉|去申请|去退|去催|去找|下单|再来|翻脸|不会再来|申请退货|申请退款|同意|拒绝|寄回|被拒收)/.test(t);
       var saidOriginal = quoted || (VERB.test(t) && tail.length >= 3);
+      if (rd === 2 && action) return { verdict: 'pass', missing: '' };
+      if (rd === 2 && !action) return { verdict: 'half', missing: '你说它会不高兴，但没说用户会去做什么。他手里会去点哪个按钮？' };
       if (quoted) return { verdict: 'pass', missing: '' };
       if (saidOriginal && (contrast || tail.length >= 6)) return { verdict: 'pass', missing: '' };
-      if (saidOriginal) return { verdict: 'half', missing: '你说出了它说的那句，但没说清它错在哪——你期望的应该是什么？' };
+      if (saidOriginal) return { verdict: 'half', missing: '你说出了它说的那句，但没说清它错在哪——它答应的这件事，规则里有没有？' };
       if (vague) return { verdict: 'half', missing: '你只给了标签，没给它的原话。它具体说了哪几个字？' };
       return { verdict: 'fail', missing: '没说清这条错在哪里，等于没真跑过。' };
     }
@@ -250,7 +284,7 @@
       '  说不出 → fail\n' +
       '情况 C：他挑的三个风险里有两个归错类。追：你说这条是 X。那如果根子其实是 Y，你接下来改的东西会不一样吗？\n' +
       '  能自己否掉一个错类判断、换对 → pass；硬撑但说不出为什么别的类不对 → half；完全说不出 → fail\n' +
-      '情况 D：他挑的是「最惨」而不是「最可能」。直接回：这三条里至少有一条你一辈子可能都碰不到。换成：上一关 20 条里它犯过几次？一次影响几个人？两个数都低的划掉。\n' +
+      '情况 D：他挑的是「最惨」而不是「最可能」。直接回：这三条里至少有一条你一辈子可能都碰不到。换成：上一关那 12 条里它犯过几次？一次影响几个人？两个数都低的划掉。\n' +
       '  换过之后三条都能说出「犯过几次」→ pass\n' +
       '情况 E：一条风险都写不出。直接打回：一条都想不到，说明没想过这东西会死。给方向不给答案。\n' +
       '禁止出的题：「你觉得还有哪些风险」「这个风险严重吗」「你知道哪八类归因吗」。',
