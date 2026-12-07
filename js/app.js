@@ -443,7 +443,7 @@
       '<p class="actitle">这一关要你交的东西</p><p class="brief">' + esc(L.brief) + '</p>' + h +
       '<button id="addstep" class="secondary">加一步</button>' +
       '<details class="fold"><summary>先把表拆完，再点这里看</summary>' +
-      '<p class="small">例：客户发来问题（人）→ 判断属于哪类（规则）→ 生成回复（模型）→ 售前确认后发出（人）。<br>一句话：表是你的，工具（Dify 或 Coze，或直接让 AI 帮你写）是别人的。</p></details>' +
+      '<p class="small">例：客户发来问题（人）→ 判断属于哪类（规则）→ 生成回复（模型）→ 售前确认后发出（人）。<br>一句话：表是你的，工具是别人的——用什么工具不重要，重要的是这张表拆得对不对。</p></details>' +
       '<div id="errs" class="errbox">' + errsHTML(st.errs) + '</div>' +
       '<button id="submit" class="primary">交作业</button></div>';
   }
