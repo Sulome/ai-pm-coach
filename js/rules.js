@@ -103,12 +103,16 @@
       var whos = steps.filter(function (s) { return s.who; }).map(function (s) { return s.who; });
       if (whos.length >= 3 && whos.every(function (w) { return w === 'model'; }))
         errs.push('你每一步都交给了模型。一个需要人兜底的环节都没有的流程，上线第一天就会出事——至少找一个必须人接手的地方。');
+      var brk = steps.filter(function (s) { return (s.fail || '').trim(); });
+      if (brk.length < 1)
+        errs.push('正文第三步让你写「断了以后用户看到什么」，一条都还没写。挑最可能断的那一步，写一句就行：用户屏幕上会看到什么。');
       return errs;
     },
     buildHw: function (hw) {
       return '【他写的流程】\n' + hw.steps.filter(function (s) { return (s.text || '').trim(); }).map(function (s, i) {
         var who = s.who === 'model' ? '模型' : (s.who === 'rule' ? '规则' : (s.who === 'human' ? '人' : '未标'));
-        return '第' + (i + 1) + '步：' + s.text + ' —— 谁做：' + who;
+        var brk = (s.fail || '').trim();
+        return '第' + (i + 1) + '步：' + s.text + ' —— 谁做：' + who + (brk ? '｜断了用户看到：' + brk : '｜断点没写');
       }).join('\n');
     },
     system: COMMON_HEAD + '\n\n【本关追问规则】\n' +
