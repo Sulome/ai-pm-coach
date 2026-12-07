@@ -1010,7 +1010,7 @@
     return shellWrap('3-1', '<div class="card"><h2>第三层 3-1 · 简历怎么讲</h2>' +
       '<p class="brief">把前面填的东西拼成简历上能写的一段。原料是自动带出来的，不用再填一遍。</p>' +
       bodyMd('l31') +
-      '<div class="demoNote">正文里那句「12 条样本测下来，错的从 5 条降到 1 条」是<b>格式示范，不是你的数据</b>——你这批真跑出来的是错 5 条、改完 0 条，以你自己作业里的数为准。你的数字必须是你自己真跑出来的——写不出来就写「还没测」，别照抄这句。</div>' +
+      '<div class="demoNote">正文里那句「12 条样本测下来，第一版错 5 条，补全店规后 0 条」是<b>格式示范，不是你的数据</b>——你这批真跑出来的是错 5 条、补全店规后 0 条，但那是页面给你的、不是你做的，以你自己作业里写下的数为准。写不出来就写「还没测」，别照抄这句。</div>' +
       '<div class="srcbox"><b>你的三段经历（来自第一层 1-2）</b>' +
       rows.map(function (r) { return '<div class="small">· ' + esc(r) + '</div>'; }).join('') +
       '<b>四关成果</b>' + ev.map(function (r) { return '<div class="small">· ' + esc(r) + '</div>'; }).join('') + '</div>' +
