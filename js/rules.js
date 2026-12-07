@@ -26,8 +26,206 @@
 
   var CLOSING = '\n\n【本轮位置】这是第 {n} 轮（这一关最多 {max} 轮）。';
 
+  /* 关 1「追哪一支」的唯一判据。
+     问句（app.js 的 localQuestion）和判定（level1.fallback）都必须调这一个函数，
+     不许各写一套正则、各排一套顺序——两边不一致就会出现「用户照着被问的问题答对，
+     却判不过」这种断网兜底才暴露的 bug。
+     顺序固定：有「用一半」先追它；没有「用一半」按「不用 AI」的理由分 B3 算账 → B2 人来做 → B1 规则边界；
+     都不是则按「用 AI」追代价（情况 A）。三种理由都沾不上的，按 B1 规则边界问。 */
+  var L1_RE = {
+    b3: /(一年才|一年只|用不了几次|几十次|太少|不值得|不划算|成本|没必要)/,
+    b2: /(赔不起|赔钱|担责|责任人|涉及钱|纠纷|不能出错|出错代价|要人签字|法务|财务审)/,
+    b1: /(标准答案|规则就够|查表|固定流程|固定规则|写死|排序|格式|模板|对照)/
+  };
+  function pickBranch1(answers) {
+    var as = answers || [], i;
+    for (i = 0; i < as.length; i++) {
+      if (as[i] && as[i].choice === 'half') return { branch: 'half', index: i, reason: as[i].reason || '' };
+    }
+    for (i = 0; i < as.length; i++) {
+      if (as[i] && as[i].choice === 'rule') {
+        var rr = as[i].reason || '';
+        var br = L1_RE.b3.test(rr) ? 'B3' : (L1_RE.b2.test(rr) ? 'B2' : 'B1');
+        return { branch: br, index: i, reason: rr };
+      }
+    }
+    var ai = -1;
+    for (i = 0; i < as.length; i++) { if (as[i] && as[i].choice === 'ai') { ai = i; break; } }
+    if (ai < 0) ai = 0;
+    return { branch: 'A', index: ai, reason: (as[ai] && as[ai].reason) || '' };
+  }
+
   window.RULES = {};
   window.RULES.COMMON_HEAD = COMMON_HEAD;
+  window.RULES.pickBranch1 = pickBranch1;
+
+  /* 关 1 的问句表。第 1/2/3 轮问什么，写在这里，只写一份；
+     app.js 的 localQuestion 取它问，下面的 judgeXxx 按同一轮次判。
+     以前问句写在 app.js、判定写在 rules.js，各写一套，第二轮第三轮
+     又开始打架（照着被问的问题答对，照样判不过）。
+     {q} 会被替换成用户原话。 */
+  window.RULES.L1_ASK = {
+    half: [
+      '你说「{q}」——那剩下那一半交给谁？凭什么是他，不是别人？',
+      '这个人要是那天请假了、或者漏看了，你从哪儿知道？说一个你每天能看到的信号。',
+      '最后问一句：既然有一半要人接，那这一半为什么不能也交给 AI？说清你不敢交的那件事是什么。'
+    ],
+    B3: [
+      '你说「{q}」——一年几次？一次要多久？两个数都没给，这笔账算不下来。',
+      '换个问法：搭这么一套要多少小时？跟你一年省下来的那些时间比，哪边多？',
+      '最后一问：如果一年只有那几次，那临时找个人做，是不是反而比搭它便宜？说清你为什么还考虑搭。'
+    ],
+    B2: [
+      '你说「{q}」——那这事交给谁做？他一天做多少条、一条多久？',
+      '他请假、或者忙不过来那天，这些活谁接？说一个具体的人。',
+      '最后一问：如果人来做，做错了怎么发现？说一个你每天能看到的信号。'
+    ],
+    B1: [
+      '你说「{q}」——那规则表接不住的那一条长什么样？它来了降级给谁？',
+      '这条接不住的时候，它是被挡回去了，还是硬着头皮答了？两种后果不一样，说清是哪种。',
+      '最后一问：这些接不住的边角，一个月大概多少条？多到值得为它改规则，还是就该一直人工兜着？'
+    ],
+    A: [
+      '你说「{q}」——那它答错一次，具体会让谁损失什么？这笔损失算在谁头上？',
+      '再往下问一层：这个损失出了以后，是谁去收拾？他当天还能干别的活吗？说一个具体的人和一个具体的动作。',
+      '最后问一句反的：如果真像你说的那样，这笔损失一定会发生，那你当初为什么还判「用 AI」？说清你换来的那个好处是什么。'
+    ]
+  };
+
+  /* 判定用的词表，和上面问句一一对应：问什么就判什么。 */
+  var L1_WHO = /(客服|运营|财务|仓库|仓储|店员|店长|售后|物流|采购|美工|打单|发货|主管|组长|经理|专人|同事|审核员|质检|会计|出纳|法务|人工|老板|我自己)/;
+  var L1_SIGNAL = /(看|盯|监控|统计|报表|后台|队列|看板|告警|报警|对账|抽查|复核|日报|周报|工单|待确认|积压|数量|条数|次数|率|通知|提醒)/;
+  var L1_SIGNAL2 = /(监控|统计|报表|后台|队列|看板|告警|报警|对账|抽查|复核|日报|周报|工单|待确认|积压|数量|条数|次数|差错|差错单|错单|准确率|退款率|投诉量|比例|占比)/;
+  var L1_NUM = /([0-9]|[一二三四五六七八九十百千万两三几]+)\s*个?\s*(小时|钟头|分钟|条|次|单|回|天|周|月|年|块|元|%|％|成)/;
+  var L1_RISK = /(投诉|索赔|纠纷|退款|退货|赔|闹|曝光|差评|违规|法律|责任|担责|钱|金额|情绪|吵|敏感|判断不了|拿不准|不确定|识别不了|看不懂|分不清|答错|乱答|瞎编)/;
+  var L1_WHY = /(因为|所以|省|比|值得|扩|怕|不敢|担心|万一|风险|代价|好处|换来|多接|多干|省下|顶住|扛)/;
+  var L1_TIME = /([0-9]|[一二三四五六七八九十百千两半]+)\s*个?\s*(小时|钟头|分钟|天)/g;
+
+  /* 「不知道」「没想过」这类不是「说了一半」，是没答。
+     四关兜底都先用它拦一道：给 half 等于让他多混一轮，最后还是被打回，
+     不如当场说清没接住。 */
+  var EMPTY_ANS = /^\s*(不知道|不清楚|说不好|没想过|没考虑过|没有|没|暂无|无|不确定|不一定|随便|都行|看情况|还行|差不多|应该吧|无所谓)[\s。！？，,.!?…]*$/;
+  function isEmptyAnswer(t) {
+    var x = String(t || '').trim();
+    if (!x) return true;
+    if (EMPTY_ANS.test(x)) return true;
+    // 「不知道，反正就是感觉」这种：去掉语气词后只剩一两个字，也算没答。
+    // 门槛放低是有意的——「答偏了」是给了标签但没给原话，那算半接住，不算没答。
+    var core = x.replace(/(吧|啊|呀|呢|哦|嗯|的|了|嘛|反正|感觉|应该|大概|可能)/g, '').trim();
+    return core.length < 2;
+  }
+
+  function judgeHalf(rd, t) {
+    if (rd === 1) {
+      var who = L1_WHO.test(t);
+      var cond = /(超过|超出|高于|低于|不到|达到|投诉|退款|金额|敏感|违规|拒答|答不上|拿不准|不确定|置信|异常|出错|判断不了|识别不了|看不懂|分不清)/.test(t);
+      if (who && cond) return { verdict: 'pass', missing: '' };
+      if (who || cond) return { verdict: 'half', missing: '还差一层：具体是哪个岗，什么情况下他会看到这一条。' };
+      return { verdict: 'half', missing: '你说的「人」是谁？他在什么条件下接手？' };
+    }
+    if (rd === 2) {
+      var sig = L1_SIGNAL.test(t);
+      var num = L1_NUM.test(t);
+      if (sig && num) return { verdict: 'pass', missing: '' };
+      if (sig) return { verdict: 'pass', missing: '' };
+      if (L1_WHO.test(t)) return { verdict: 'half', missing: '人说了，但你还是没说他漏看了你怎么知道。说一个每天能看到的信号。' };
+      return { verdict: 'half', missing: '这个人漏看了，你从哪儿知道？说一个你每天能看到的信号（队列、报表、告警都算）。' };
+    }
+    var why = L1_WHY.test(t);
+    var risk = L1_RISK.test(t);
+    if (why && risk) return { verdict: 'pass', missing: '' };
+    if (risk) return { verdict: 'half', missing: '风险说到了，但没说「那我换来了什么」——你为什么不把这一半也交出去？' };
+    return { verdict: 'half', missing: '说清那件你不敢交给 AI 的事，还有你换来的是什么。' };
+  }
+
+  function judgeB3(rd, t) {
+    var cnt = /(一年|每年|半年|每月|每个月|一个月|每周|一季度|每季度)[^。；，]{0,8}?([0-9]|[一二三四五六七八九十百千万两三几]+)\s*(来|多|左右)?\s*(次|单|回)/.test(t) ||
+              /([0-9]|[一二三四五六七八九十百千万两三几]+)\s*(次|单|回)\s*\/?\s*(年|月|周)/.test(t);
+    var hour = /([0-9]|[一二三四五六七八九十百千两半]+)\s*个?\s*(小时|钟头|分钟)/.test(t) ||
+               /(半天|一下午|一上午|一整天|一会儿|几分钟|十来分钟)/.test(t) ||
+               /(一次|每次|单次)\s*([0-9]|[一二两几半]+)?\s*天/.test(t);
+    if (rd === 1) {
+      if (cnt && hour) return { verdict: 'pass', missing: '' };
+      if (cnt || hour) return { verdict: 'half', missing: '还差一半：一年几次你说了，那一次要多久（或者搭它要多少小时）？两个数都给我才算过账。' };
+      return { verdict: 'fail', missing: '你说不值得做，但一个数都没给。一年几次、一次多久？' };
+    }
+    if (rd === 2) {
+      // 这一轮问的是「搭它多少小时 vs 一年省多少时间」，两边都是时间数，不是次数。
+      var times = (t.match(L1_TIME) || []).length;
+      if (times >= 2) return { verdict: 'pass', missing: '' };
+      if (times === 1 || cnt) return { verdict: 'half', missing: '只给了一头：搭它要多少小时，跟一年能省下多少小时，两边都得有才能比。' };
+      return { verdict: 'half', missing: '搭这么一套要多少小时？跟你一年省下来的时间比，哪边多？' };
+    }
+    var why3 = /(因为|所以|以后|扩|将来|省|稳定|不靠人|不依赖|长期|越用越|复用|别家|多店|规模|量会涨|会变多)/.test(t);
+    if (why3) return { verdict: 'pass', missing: '' };
+    return { verdict: 'half', missing: '你还没说清：既然临时找人更便宜，你为什么还打算搭这一套？说一个理由，别只说「方便」。' };
+  }
+
+  function judgeB2(rd, t) {
+    var who = L1_WHO.test(t);
+    var load = /([0-9]|[一二三四五六七八九十百千万两三几]+)\s*(条|次|单|个|件|人|小时|分钟)/.test(t);
+    if (rd === 1) {
+      if (who && load) return { verdict: 'pass', missing: '' };
+      if (who || load) return { verdict: 'half', missing: '还差一半：谁来做说了，那一天做多少条、一条多久？' };
+      return { verdict: 'fail', missing: '你说要人来做，那是谁？一天做多少？' };
+    }
+    if (rd === 2) {
+      if (who) return { verdict: 'pass', missing: '' };
+      return { verdict: 'half', missing: '他请假、或者忙不过来那天，这些活谁接？说一个具体的人。' };
+    }
+    // 光说「看」「看出来」不算信号——那是最容易蒙过去的词。
+    // 得说出到底看什么：队列、报表、告警、条数、差错单，这类抓得住的东西。
+    var sig2 = L1_SIGNAL2.test(t);
+    if (sig2 && (L1_NUM.test(t) || t.length >= 8)) return { verdict: 'pass', missing: '' };
+    return { verdict: 'half', missing: '人来做也会错。做错了你从哪看出来？说一个每天能看到的信号——队列、报表、告警、差错单，随便一个。' };
+  }
+
+  function judgeB1(rd, t) {
+    var fallbackTo = /(人工|转人|上模型|让模型|拒答|拒绝|不做|驳回|兜底|升级|报错|提示|转给|交给)/.test(t);
+    if (/(不会有人|没人会|不会有这种)/.test(t)) return { verdict: 'fail', missing: '「不会有人这么问」是躲，不是答。规则表接不住的那一条长什么样，说一个真的。' };
+    if (rd === 1) {
+      if (fallbackTo) return { verdict: 'pass', missing: '' };
+      return { verdict: 'half', missing: '规则表接不住的那一条来了，降级给谁？人工、上模型，还是直接拒答？' };
+    }
+    if (rd === 2) {
+      var blocked = /(挡回|挡回去|拒|拦|退回|不让|提示|转人工|没答|不答)/.test(t);
+      var forced = /(硬着|勉|猜|编|乱答|还是答|照样答|答了)/.test(t);
+      if (blocked || forced) return { verdict: 'pass', missing: '' };
+      return { verdict: 'half', missing: '说清它当时是哪种：被挡回去、转人工了，还是硬着头皮编了一句答出去？' };
+    }
+    var num = /([0-9]|[一二三四五六七八九十百千万两三几]+)\s*(条|次|单|个)/.test(t);
+    var call = /(不值得|值得|改规则|人工兜|一直人工|不用改|先不动|够用|够不上|成本)/.test(t);
+    if (num && call) return { verdict: 'pass', missing: '' };
+    if (num || call) return { verdict: 'half', missing: '还差一半：条数给了，那你打算怎么办——为它改规则，还是一直人工兜着？' };
+    return { verdict: 'half', missing: '这些接不住的边角，一个月大概多少条？多到值得改规则，还是就该一直人工兜着？' };
+  }
+
+  function judgeA(rd, t) {
+    var hasWho = /(客户|用户|买家|老板|自己|售前|同事|公司|部门|客服|运营|财务|仓库|仓储|店员|店长|售后|物流|采购|美工|打单|发货)/.test(t);
+    var hasNum = /[0-9]|[一二三四五六七八九十百千万两三几][来多几]?\s*(?:秒|分钟|分|小时|天|周|月|年|条|次|成|单|件|个|块|元|人|倍|万|千)/.test(t);
+    var hasLoss = /(损失|赔|亏|退款|重做|投诉|返工|丢单|绩效|成本|时间|多付|少收|收错|算错|错单|退单|赔钱|多处理|多干|多对|多花|多跑|重新|手工|人工|加班|耽误|重打包|退货|退回|错发|漏发)/.test(t);
+    var hedge = /(综合考虑|多维度|权衡|看情况|说不准|不好说)/.test(t);
+    if (/(不会有|没有|不可能有).{0,4}(损失|错)/.test(t)) return { verdict: 'fail', missing: '任何模型都会错。你说不会出错，等于没给它留后手。' };
+    var softLoss = /(口碑|体验不好|体验差|影响体验|信任|感受|不满意|不爽)/.test(t);
+    if (rd === 1) {
+      if (hedge && !hasNum) return { verdict: 'half', missing: '你说了方向，但没给数字，也没说具体是谁。' };
+      if (softLoss && !hasNum) return { verdict: 'half', missing: '提到的人和损失还太笼统，说一个数或一件事。' };
+      if (hasWho && hasLoss && hasNum) return { verdict: 'pass', missing: '' };
+      if (hasLoss || hasWho) return { verdict: 'half', missing: '提到的人和损失还太笼统，说一个数或一件事。' };
+      return { verdict: 'fail', missing: '没说出错以后会伤到谁、伤多少。' };
+    }
+    if (rd === 2) {
+      var act = /(回访|一条条|跟进|处理|改|重做|核对|对账|安抚|解释|返工|收拾|补|加班|打电话|联系)/.test(t);
+      if (hasWho && act) return { verdict: 'pass', missing: '' };
+      if (hasWho || act) return { verdict: 'half', missing: '还差一半：谁去收拾说了，他当天还能不能干别的活？说清被占掉的是什么。' };
+      return { verdict: 'half', missing: '这个损失出了以后，是谁去收拾？他当天还能干别的活吗？' };
+    }
+    var gain = /(省|多接|多干|顶住|扛|快|效率|覆盖|人力|成本|不用等|响应|全天|加班|减少)/.test(t);
+    var why3 = L1_WHY.test(t);
+    if (gain && why3) return { verdict: 'pass', missing: '' };
+    if (gain || why3) return { verdict: 'half', missing: '好处说到了，但没说清「跟那个损失比，为什么还值得」——两样放一起比一句。' };
+    return { verdict: 'half', missing: '你当初为什么还判「用 AI」？说清你换来的那个好处是什么。' };
+  }
 
   /* ============ 关 1 ============ */
   window.RULES.level1 = {
@@ -60,7 +258,7 @@
     },
     system: COMMON_HEAD + '\n\n【本关追问规则】\n' +
       '他每个需求都会给一个判断和一条理由。你只挑其中最有争议的那个追，不要三个都追。\n' +
-      '挑题优先级：三条里有「用一半 + 人兜底」的，先追那一条；没有才追「用 AI」的那条。\n' +
+      '挑题优先级：三条里有「用一半，剩下交给人」的，先追那一条；没有「用一半」的，先追「不用 AI」的那条（按他的理由分 B1/B2/B3 三种问法）；两条都没有，才追「用 AI」的那条。\n' +
       '情况 A：他写「该用模型」。追问代价和兜底。\n' +
       '  说得出具体对象（客户/老板/自己）+ 具体损失（退款、重做、投诉、赔钱）→ pass。「两百块」「十来单」这种中文数字和阿拉伯数字一样算给了数。\n' +
       '  只说「体验不好」「影响口碑」这种没对象也说不清损失的 → half，追一句「具体是谁、具体损失什么，说一个数或者一件事」\n' +
@@ -69,7 +267,7 @@
       '  B1 理由写「有标准答案 / 规则就够 / 查表 / 固定流程」→ 追问规则接不住的边角案例。说得出降级给谁（人工/上模型/拒答）→ pass；说「不会有人这么问」→ fail；承认接不住但没给降级方案 → half。\n' +
       '  B2 理由写「错了赔不起 / 要人担责 / 涉及钱和纠纷 / 不能出错」→ 追问谁来做、一天做多少。说得出具体的人 + 一天的量或耗时（「客服一天处理两百条，一条三分钟」这种）→ pass；只说「让人来做」不说量和人 → half；说「其实也没多少活」又给不出数 → fail。\n' +
       '  B3 理由写「一年才几十次 / 用得太少 / 不值得做 / 成本不划算」→ 追问账，不许问规则边界。说得出一年几次 + 一次多久，或搭它要多少小时 → pass；只给次数不给耗时（或反过来）→ half；只说「反正不值得」给不出任何数 → fail。\n' +
-      '  理由同时沾两种的，按他先写的那一个问。三种都沾不上的，按 B1 问。\n' +
+      '  理由同时沾两种的，按「算账 → 人来做 → 规则边界」这个固定顺序问，不看他先写哪一个。三种都沾不上的，按 B1 规则边界问。\n' +
       '情况 C：他写「用一半，剩下交给人」。追问剩下那一半。\n' +
       '  说得出具体的人（哪个角色、哪个岗）加他什么时候被叫来（什么条件下交给他）→ pass\n' +
       '  只说「人工审核」「最后人来把关」，不说是谁、什么时候来 → half，追一句「具体哪个岗，什么情况下他会看到这一条」\n' +
@@ -79,69 +277,17 @@
     fallback: function (hw, round, lastReply) {
       var t = lastReply || '';
       if (!t) return { verdict: 'half', missing: '你还没说这判断错了以后会怎样。' };
-      // 选「用一半 + 人兜底」的人，被问的是「剩下那一半交给谁」。
-      // 他的回答里是角色名和交接条件，不会有「赔两百块」这种损失和数字，
-      // 不能拿情况 A 的损失尺子量他，否则答对也判错。
-      // 「不用 AI」的人，理由不同，断网时问的东西也不同（B1 规则边界 / B2 人来做 / B3 账）。
-      // 只按按钮判会把他问偏：选「一年才几十次」的，问规则边界没有任何意义。
-      var ruleAns = (hw && hw.answers || []).filter(function (a) { return a.choice === 'rule'; })[0];
-      var rr = ruleAns && (ruleAns.reason || '') || '';
-      var b1 = /(标准答案|规则就够|查表|固定流程|固定规则|写死|排序|格式|模板|对照)/.test(rr);
-      var b2 = /(赔不起|赔钱|担责|责任人|涉及钱|纠纷|不能出错|出错代价|要人签字|法务|财务审)/.test(rr);
-      var b3 = /(一年才|一年只|用不了几次|几十次|太少|不值得|不划算|成本|没必要|没必要做)/.test(rr);
-      if (!b1 && !b2 && !b3) b3 = true;
-      if (ruleAns && b3 && !b1 && !b2) {
-        // B3 问账
-        // 次数：要「周期 + 数字 + 次/单/回」连在一起，不能把后面的耗时数字误当次数。
-        var cnt = /(一年|每年|一年才|半年|每月|每个月|一个月|每周|一季度|每季度)[^。；，]{0,8}?([0-9]|[一二三四五六七八九十百千万两三几]+)\s*(来|多|左右)?\s*(次|单|回)/.test(t) ||
-                  /([0-9]|[一二三四五六七八九十百千万两三几]+)\s*(次|单|回)\s*\/?\s*(年|月|周)/.test(t);
-        // 耗时：只认小时/钟头/分钟和「半天/一下午」这类；「一天/两天」不算，它通常是频次不是单次耗时。
-        var hour = /([0-9]|[一二三四五六七八九十百千两半]+)\s*个?\s*(小时|钟头|分钟)/.test(t) ||
-                   /(半天|一下午|一上午|一整天|一会儿|几分钟|十来分钟)/.test(t) ||
-                   /(一次|每次|单次)\s*([0-9]|[一二两几半]+)?\s*天/.test(t);
-        if (cnt && hour) return { verdict: 'pass', missing: '' };
-        if (cnt || hour) return { verdict: 'half', missing: '还差一半：一年几次你说了，那一次要多久（或者搭它要多少小时）？两个数都给我才算过账。' };
-        return { verdict: 'fail', missing: '你说不值得做，但一个数都没给。一年几次、一次多久？' };
-      }
-      if (ruleAns && b2 && !b1) {
-        // B2 谁来做、一天做多少
-        var who2 = /(客服|运营|财务|仓库|仓储|店员|店长|售后|物流|采购|美工|打单|发货|主管|组长|经理|专人|审核员|质检|我自己|老板)/.test(t);
-        var load2 = /([0-9]|[一二三四五六七八九十百千万两三几]+)\s*(条|次|单|个|件|人|小时|分钟)/.test(t);
-        if (who2 && load2) return { verdict: 'pass', missing: '' };
-        if (who2 || load2) return { verdict: 'half', missing: '还差一半：谁来做说了，那一天做多少条、一条多久？' };
-        return { verdict: 'fail', missing: '你说要人来做，那是谁？一天做多少？' };
-      }
-      if (ruleAns && b1) {
-        // B1 规则边界：说得出接不住时降级给谁
-        var fallbackTo = /(人工|转人|上模型|让模型|拒答|拒绝|不做|驳回|兜底|升级|报错|提示|转给|交给)/.test(t);
-        if (/(不会有人|没人会|不会有这种)/.test(t)) return { verdict: 'fail', missing: '「不会有人这么问」是躲，不是答。规则表接不住的那一条长什么样，说一个真的。' };
-        if (fallbackTo) return { verdict: 'pass', missing: '' };
-        return { verdict: 'half', missing: '规则表接不住的那一条来了，降级给谁？人工、上模型，还是直接拒答？' };
-      }
-      var hasHalf = (hw && hw.answers || []).some(function (a) { return a.choice === 'half'; });
-      if (hasHalf) {
-        var role = /(客服|运营|财务|仓库|仓储|店员|店长|售后|物流|采购|美工|打单|发货|主管|组长|经理|人工|专人|同事|审核员|质检)/.test(t);
-        var when = /(超过|超出|高于|低于|不到|达不到|拿不准|不确定|没把握|置信|分数|置信度|投诉|退款|金额|敏感|违规|拒答|答不上|兜底|兜不住|转人工|升级|异常|出错|错了|判断不了|识别不了|看不懂)/.test(t);
-        if (/(全交给|全都交给|不用人|不需要人|人不用管|没人管也行)/.test(t)) return { verdict: 'fail', missing: '你说「全交给 AI 就行」，等于自己否掉了「用一半」。那就说说它答错一次的代价。' };
-        if (role && when) return { verdict: 'pass', missing: '' };
-        if (role || when) return { verdict: 'half', missing: '还差一层：具体是哪个岗，什么情况下他会看到这一条。' };
-        return { verdict: 'half', missing: '你说的「人」是谁？他在什么条件下接手？' };
-      }
-      // 宋总在 Temu 干过的活，受害方往往是客服、仓库、运营、财务，不是「客户」
-      var hasWho = /(客户|用户|买家|老板|自己|售前|同事|公司|部门|客服|运营|财务|仓库|仓储|店员|店长|售后|物流|采购|美工|打单|发货)/.test(t);
-      // 中文数字也算数：宋总日常说「赔两百块」「一天十来单」，不能只认阿拉伯数字。
-      var hasNum = /[0-9]|[一二三四五六七八九十百千万两三几][来多几]?\s*(?:秒|分钟|分|小时|天|周|月|年|条|次|成|单|件|个|块|元|人|倍|万|千)/.test(t);
-      // 「多处理十来单」「重新打包」「多对一遍账」都是实实在在多出来的活，也算损失。
-      var hasLoss = /(损失|赔|亏|退款|重做|投诉|返工|丢单|绩效|成本|时间|多付|少收|收错|算错|错单|退单|赔钱|多处理|多干|多对|多花|多跑|重新|手工|人工|加班|耽误|重打包|退货|退回|错发|漏发)/.test(t);
-      var hedge = /(综合考虑|多维度|权衡|看情况|说不准|不好说)/.test(t);
-      if (/(不会有|没有|不可能有).{0,4}(损失|错)/.test(t)) return { verdict: 'fail', missing: '任何模型都会错。你说不会出错，等于没给它留后手。' };
-      // 「影响口碑」「体验不好」：说得出有损失但没对象没数 → half，追具体。
-      var softLoss = /(口碑|体验不好|体验差|影响体验|信任|感受|不满意|不爽)/.test(t);
-      if (hedge && !hasNum) return { verdict: 'half', missing: '你说了方向，但没给数字，也没说具体是谁。' };
-      if (softLoss && !hasNum) return { verdict: 'half', missing: '提到的人和损失还太笼统，说一个数或一件事。' };
-      if (hasWho && hasLoss && hasNum) return { verdict: 'pass', missing: '' };
-      if (hasLoss || hasWho) return { verdict: 'half', missing: '提到的人和损失还太笼统，说一个数或一件事。' };
-      return { verdict: 'fail', missing: '没说出错以后会伤到谁、伤多少。' };
+      // 问哪一支、按哪一轮判：两者都从同一份数据取，不许各写一套。
+      // 分支走 RULES.pickBranch1（app.js 的问句也调它）；
+      // 轮次走 round（app.js 的问句表 RULES.L1_ASK 就是按这个 round 取的）。
+      if (isEmptyAnswer(t)) return { verdict: 'fail', missing: '这条没答上来。说不出就写「我不知道，我卡在哪」——但空话不算接住。' };
+      var br = window.RULES.pickBranch1((hw && hw.answers) || []);
+      var rd = Math.max(1, Math.min(round || 1, 3));
+      if (br.branch === 'half') return judgeHalf(rd, t);
+      if (br.branch === 'B3') return judgeB3(rd, t);
+      if (br.branch === 'B2') return judgeB2(rd, t);
+      if (br.branch === 'B1') return judgeB1(rd, t);
+      return judgeA(rd, t);
     }
   };
 
@@ -189,27 +335,62 @@
     stuckHint: '你能拆出步骤，拆不出「哪一步会断」。流程图不是画给人看的，是画给「明天出事」看的。',
     fallback: function (hw, round, lastReply) {
       var t = lastReply || '';
+      if (isEmptyAnswer(t)) return { verdict: 'fail', missing: '这条没答上来。说不出就写「我不知道，我卡在哪」——但空话不算接住。' };
       // 全程没有模型节点（情况 D）：问的是「真用不上还是没想清楚」，不能拿断点那套词去判。
       var noModel = !(hw && hw.steps || []).some(function (x) { return x.who === 'model'; });
       if (noModel) {
         if (!t) return { verdict: 'half', missing: '你还没说这条路为什么不用模型。' };
+        var rdN = Math.max(1, Math.min(round || 1, 3));
         var reason = /(固定|写死|没几种|就那几|标准答案|照表|查表|替换|规则能全覆盖|数得清|数得过来)/.test(t);
         var per = /[0-9]|[几九八七六五四三二一两半]+(?:成|种|条|个|类)|全部|大多数|数过|统计过|跑过/.test(t);
         var guess = /(大概|感觉|应该吧|差不多|可能吧)/.test(t);
-        if (reason && per) return { verdict: 'pass', missing: '' };
-        if (reason || per) return { verdict: 'half', missing: '你给了理由，但没说清这个理由能不能验：这类问法你数过总共几种、规则盖住了几成？' };
-        if (guess) return { verdict: 'half', missing: '「大概」「感觉」不算理由。这类问法到底有几种、你是不是真数过？' };
-        return { verdict: 'fail', missing: '没说清为什么这一步用不上模型。' };
+        if (rdN === 1) {
+          if (reason && per) return { verdict: 'pass', missing: '' };
+          if (reason || per) return { verdict: 'half', missing: '你给了理由，但没说清这个理由能不能验：这类问法你数过总共几种、规则盖住了几成？' };
+          if (guess) return { verdict: 'half', missing: '「大概」「感觉」不算理由。这类问法到底有几种、你是不是真数过？' };
+          return { verdict: 'fail', missing: '没说清为什么这一步用不上模型。' };
+        }
+        if (rdN === 2) {
+          // 这一轮问「跟关 1 判法一致吗」——判他有没有真去对过。
+          var same = /(一致|一样|对得上|相同|没变|同一个)/.test(t);
+          var diff = /(不一致|不一样|不同|对不上|判错|改了|之前想错|那时候错)/.test(t);
+          if (same || diff) return { verdict: 'pass', missing: '' };
+          return { verdict: 'half', missing: '还没回答那个问题：跟你关 1 里的判法一致吗？不一致的话，是哪一次判错了？' };
+        }
+        // 这一轮问「要加模型节点会加在第几步」——判他有没有给出位置和理由。
+        var pos = /(第\s*[0-9一二三四五六七八九十]+\s*步|开头|最后|结尾|中间|之前|之后|前面|后面)/.test(t);
+        var whyN = /(因为|理由|那一步|才|需要|之所以|解决|判断|理解|语义)/.test(t);
+        if (pos && whyN) return { verdict: 'pass', missing: '' };
+        if (pos || whyN) return { verdict: 'half', missing: '位置有了，说一下为什么是那一步、不是别的那几步。' };
+        return { verdict: 'half', missing: '要真加一个模型节点，你会加在第几步？为什么不是别的步骤？' };
       }
       if (!t) return { verdict: 'half', missing: '你还没说这一步断了会怎样。' };
+      var rd2 = Math.max(1, Math.min(round || 1, 3));
       var hasFail = /(重试|再试|降级|转人工|人工|提示|兜底|超时|排队|回退|报错|显示|弹|等|稍后)/.test(t);
       var hasWho = /(用户|客户|售前|同事|老板|他|她|人)/.test(t);
       // 中文数字也算数：「转圈十秒」「两百条里二十条」都是量过的说法
       var hasNum = /[0-9]|[一二三四五六七八九十百千万两半]\s*(?:秒|分钟|条|次|成|天|个)/.test(t);
       if (/(不会|不可能)\s*(超时|出错|断)/.test(t)) return { verdict: 'fail', missing: '任何系统都会断，你说不会断，等于没准备。' };
-      if (hasFail && (hasWho || hasNum)) return { verdict: 'pass', missing: '' };
-      if (hasFail) return { verdict: 'half', missing: '说了怎么兜，没说谁在等、等多久。' };
-      return { verdict: 'fail', missing: '没说这一步断了以后怎么收场。' };
+      // 第 1 轮问的是「断了屏幕上是什么、谁在等」——判的也是这个：兜了什么 + 谁/多久。
+      if (rd2 === 1) {
+        if (hasFail && (hasWho || hasNum)) return { verdict: 'pass', missing: '' };
+        if (hasFail) return { verdict: 'half', missing: '说了怎么兜，没说谁在等、等多久。' };
+        return { verdict: 'fail', missing: '没说这一步断了以后怎么收场。' };
+      }
+      // 第 2 轮问的是「在哪一步能发现、发现时话有没有发出去」——判的必须是「发现的位置 + 发没发出去」。
+      if (rd2 === 2) {
+        var spot = /(第\s*[0-9一二三四五六七八九十]+\s*步|每一步|那一步|这一步|校验|检查|审核|抽检|比对|确认|复核|人工看|发出去之前|发送前|生成后|草稿)/.test(t);
+        var sentState = /(已经发|发出去了|没发|没有发|还没发|拦住|拦下|挡下|截住|来不及|发出去之前|先让人看)/.test(t);
+        if (spot && sentState) return { verdict: 'pass', missing: '' };
+        if (spot || sentState) return { verdict: 'half', missing: '两样还差一样：在哪一步能发现，发现的时候这句话有没有已经发给客户了。' };
+        return { verdict: 'fail', missing: '你在哪一步能发现它答歪了？发现的时候，那句话有没有已经发出去？' };
+      }
+      // 第 3 轮问的是「不用模型你损失什么、这个损失和风险哪个更贵」——判「损失 + 比较」。
+      var gain3 = /(损失|慢|效率|成本|人力|人工成本|覆盖|量|条|速度|响应|等|加班|招人|多花)/.test(t);
+      var cmp3 = /(比|更|不如|反而|还是|比起来|划算|值|不如说|哪个)/.test(t);
+      if (gain3 && cmp3) return { verdict: 'pass', missing: '' };
+      if (gain3 || cmp3) return { verdict: 'half', missing: '还差一句比较：这个损失和模型出错的风险，哪个更贵？' };
+      return { verdict: 'half', missing: '这一步不用模型，你损失的是什么？它和模型出错的风险比，哪个更贵？' };
     }
   };
 
@@ -285,6 +466,7 @@
       var t = lastReply || '';
       var rd = Math.max(1, Math.min(round || 1, 4));
       if (!t) return { verdict: 'half', missing: '你还没说这条为什么算对或算错。' };
+      if (isEmptyAnswer(t)) return { verdict: 'fail', missing: '这条没答上来。说不出就写「我不知道，我卡在哪」——但空话不算接住。' };
       var quoted = /[「“"].+[」”"]/.test(t);
       var VERB = /(它说|他说|它答|它回|回答说|回答|回了一句|回了|答的是|答成了|答成|回答成|回答的是|说的是|写的是|给的是|回的是|输出的是|输出|原话|字面|答(?!案))/;
       var m = t.match(/(?:它说|他说|它答|它回|回答说|回答|回了一句|回了|答的是|答成了|答成|回答成|回答的是|说的是|写的是|给的是|回的是|输出的是|输出|原话是?|字面|答(?!案))([\s\S]*)$/);
@@ -296,6 +478,14 @@
       var saidOriginal = quoted || (VERB.test(t) && tail.length >= 3);
       if (rd === 2 && action) return { verdict: 'pass', missing: '' };
       if (rd === 2 && !action) return { verdict: 'half', missing: '你说它会不高兴，但没说用户会去做什么。他手里会去点哪个按钮？' };
+      if (rd >= 3) {
+        // 第 3 轮问的是「这几条是同一个毛病还是几个不同的毛病」——判的是「个数/同不同」，
+        // 不能拿第 1 轮那套「原话 + 错在哪」去判，那样答对也过不了。
+        var many = /(不是同一个|不一样|不同|好几个|几种|两类|三类|两回事|各不相同|分开的)/.test(t);
+        var one = /(同一个|一样|同一种|都|都是|同一个毛病|同一个原因)/.test(t);
+        if (many || one) return { verdict: 'pass', missing: '' };
+        return { verdict: 'half', missing: '这两三条是同一个毛病，还是几个不同的毛病？说清哪个和哪个一样、哪个不一样。' };
+      }
       if (quoted) return { verdict: 'pass', missing: '' };
       if (saidOriginal && (contrast || tail.length >= 6)) return { verdict: 'pass', missing: '' };
       if (saidOriginal) return { verdict: 'half', missing: '你说出了它说的那句，但没说清它错在哪——它答应的这件事，规则里有没有？' };
@@ -348,6 +538,7 @@
     fallback: function (hw, round, lastReply) {
       var t = lastReply || '';
       if (!t) return { verdict: 'half', missing: '你还没说坏了以后怎么发现。' };
+      if (isEmptyAnswer(t)) return { verdict: 'fail', missing: '这条没答上来。说不出就写「我不知道，我卡在哪」——但空话不算接住。' };
       // 「看哪个数」的白名单要含业务方最自然的说法：错单、客诉、退款、坏样本、命中、准确。
       // 宋总在 Temu 天天盯的就是单量、退款、投诉这几个。
       // 「看」「盯」是动词，不是指标名。收了它们，「我看超过两次」这种没说出「多少个不对」的回答也会过。
@@ -360,7 +551,33 @@
       var owner = /(谁|我|我们|他|她|专人|同事|值班|运营|客服主管)/.test(t);
       var upgrade = /(类目|分类|按类|固定检查|抽查|规则|告警|报警)/.test(t);
       var vague = /(加强监控|多关注|多抽点|注意一下)/.test(t);
+      var rd4 = Math.max(1, Math.min(round || 1, 4));
       if (vague && !threshold) return { verdict: 'half', missing: '「加强监控」等于没说。看哪个数、多少算不对、谁来看？' };
+      // 第 2 轮问的是「多久能看出来、变慢会不会出几十单才发现」——判的是「发现周期」，
+      // 不能拿阈值去卡它：这一轮问的就不是阈值。
+      if (rd4 === 2) {
+        var period = /(一天|每天|每小时|小时|分钟|实时|当天|每周|周|月|半天|早上|晚上)\b/.test(t) || /(一天|每天|每小时|分钟|实时|当天|每周|一周|半天|早上|晚上)/.test(t);
+        var bulk = /(几十|几十单|多少单|批量|来不及|发现不了|已经出|先发现|提前)/.test(t);
+        if (period && (bulk || L1_NUM.test(t))) return { verdict: 'pass', missing: '' };
+        if (period || bulk) return { verdict: 'half', missing: '还差一半：多久看一次说到了，那一次最多会漏多少单？两个都给我才叫看见。' };
+        return { verdict: 'half', missing: '这个数要多久才能看出不对？要是它慢慢变坏，一周才看一次，会不会已经出了几十单？' };
+      }
+      // 第 3 轮问的是归因「凭什么归这一类、根子是另一类你改的东西会不会不同」——判的是「依据 + 换类后果」。
+      if (rd4 === 3) {
+        var whyCat = /(因为|根据|凭|证据|日志|报错|复现|试过|试了|测了|看了|对比|换过|改过)/.test(t);
+        var altCat = /(不一样|不同|会改|改的|另一套|换个方向|那就不是|如果是|要是)/.test(t);
+        if (whyCat && altCat) return { verdict: 'pass', missing: '' };
+        if (whyCat || altCat) return { verdict: 'half', missing: '还差一句：如果根子其实是另一类，你接下来要改的东西会不一样吗？' };
+        return { verdict: 'half', missing: '凭什么归到这一类？如果根子是另一类，你接下来要改的东西会不一样吗？' };
+      }
+      // 第 4 轮问的是「只有十分钟先盯哪一行、为什么是它」——判的是「选择 + 理由」。
+      if (rd4 === 4) {
+        var pickRow = /(第一|第\s*[0-9一二三四五六七八九十]+|这一条|那一条|盯|先看|先查|最|优先)/.test(t);
+        var whyRow = /(因为|最疼|损失|影响|直接|先坏|最容易|代价|赔|退|投诉)/.test(t);
+        if (pickRow && whyRow) return { verdict: 'pass', missing: '' };
+        if (pickRow || whyRow) return { verdict: 'half', missing: '选了哪一行说了，说清为什么是它、不是另外两个。' };
+        return { verdict: 'half', missing: '只有十分钟，这三行里你最愿意先盯哪一行？为什么是它？' };
+      }
       if (!threshold) return { verdict: 'half', missing: '你说了去看，但没说「多少算不对」。看几次不等于多少个不对——先说个数：超过多少、或者百分之多少，就说明它开始错了。' };
       // 只有「看哪个数」是必须项。光有「谁来看」不算说清了坏没坏——先得有个数，人守着空气是没用的。
       if (metric) return { verdict: 'pass', missing: '' };
