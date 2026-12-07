@@ -350,7 +350,7 @@
     var C = window.CONTENT || {};
     var t = (C.bodies || {})[kind] || '';
     if (!t) return '';
-    return '<details class="teach" open><summary>先看这一关在讲什么（' +
+    return '<details class="teach"><summary>先看这一关在讲什么（' +
       Math.round(t.replace(/\s/g, '').length) + ' 字）</summary><div class="md">' + md(t) + '</div></details>';
   }
   /* 极简 markdown：**粗体**、行首有序/无序列表、空行分段、--- 分隔 */
@@ -402,7 +402,7 @@
         '<textarea class="reason" data-i="' + i + '" placeholder="为什么？说清理由，不要只写结论">' + esc(a.reason) + '</textarea></div>';
     }).join('');
     setTimeout(bindJudge, 0);
-    return '<h2>' + esc(L.title) + '</h2>' + bodyMd('level1') + '<div class="card actpad">' +
+    return bodyMd('level1') + '<div class="card actpad">' +
       '<p class="actitle">这一关要你交的东西</p><p class="brief">' + esc(L.brief) + '</p>' + h +
       '<div id="errs" class="errbox">' + errsHTML(st.errs) + '</div>' +
       '<button id="submit" class="primary">交作业</button></div>';
@@ -439,7 +439,7 @@
         (st.steps.length > 1 ? '<button class="delx" data-del="' + i + '">×</button>' : '') + '</div>';
     }).join('');
     setTimeout(bindSteps, 0);
-    return '<h2>' + esc(L.title) + '</h2>' + bodyMd('level2') + '<div class="card actpad">' +
+    return bodyMd('level2') + '<div class="card actpad">' +
       '<p class="actitle">这一关要你交的东西</p><p class="brief">' + esc(L.brief) + '</p>' + h +
       '<button id="addstep" class="secondary">加一步</button>' +
       '<details class="fold"><summary>先把表拆完，再点这里看</summary>' +
@@ -521,13 +521,23 @@
     }).join('');
     setTimeout(bindJudge3, 0);
     var judged = items.filter(function (it) { var p = p3(it.no); return p.label === 'good' || p.label === 'bad'; }).length;
-    return '<h2>' + esc(L.title) + '</h2>' + bodyMd('level3') + '<div class="card actpad">' +
+    return bodyMd('level3') + '<div class="card actpad">' +
       '<p class="actitle">这一关要你交的东西</p><p class="brief">' + esc(L.brief) + '</p>' +
       '<div class="evalnote">下面 12 条问答都是真跑出来的，一个字没改。你只做一件事：判对错。判「错」的，把它错的那句抄出来，再说用户会被带去哪。</div>' +
+      rulesBox() +
       '<div class="meter" id="ecount">已判 ' + judged + ' / ' + items.length + ' 条</div>' + h +
       '<div id="errs" class="errbox">' + errsHTML(st.errs) + '</div>' +
       '<button id="submit" class="primary">交作业</button>' +
       testOneBox() + '</div>';
+  }
+
+  /* 判题页必须先能看到那 8 条店规，否则「有没有违反规则」无从对照 */
+  function rulesBox() {
+    var m = (eb()._meta || {}), rs = m.rules || [];
+    if (!rs.length) return '';
+    return '<details class="fold rulesbox" open><summary>店铺的 ' + rs.length + ' 条规则（判对错就按这 ' + rs.length + ' 条判）</summary>' +
+      '<ol class="rulelist">' + rs.map(function (r) { return '<li>' + esc(r) + '</li>'; }).join('') + '</ol>' +
+      '<p class="small dim">行业常识它本来就知道。它答错的地方，基本都出在这 ' + rs.length + ' 条店规上。</p></details>';
   }
 
   function badFieldsHTML(no, p) {
@@ -646,7 +656,7 @@
         '</div>';
     }).join('');
     setTimeout(bindRisks, 0);
-    return '<h2>' + esc(L.title) + '</h2>' + bodyMd('level4') + '<div class="card actpad">' +
+    return bodyMd('level4') + '<div class="card actpad">' +
       '<p class="actitle">这一关要你交的东西</p><p class="brief">' + esc(L.brief) + '</p>' + h +
       '<details class="fold"><summary>八类归因怎么认（点开看）</summary><p class="small">' +
       '模型：换了模型就变了 / Prompt：改一句提示词就好 / 知识库：答案是查来的但查错了 / 上下文：前面聊的它忘了 / ' +
