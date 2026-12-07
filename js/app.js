@@ -10,7 +10,7 @@
     layer1: { p11: { thing: '', whom: '', why: '', prove: '' }, p12: { rows: [{ skill: '', talk: '' }, { skill: '', talk: '' }, { skill: '', talk: '' }] } },
     levels: {
       level1: { answers: [{ choice: '', reason: '' }, { choice: '', reason: '' }, { choice: '', reason: '' }], round: 0, history: [], pendingQ: '', passed: false, done: false },
-      level2: { steps: [{ text: '客户发来问题', who: 'human' }, { text: '', who: '' }, { text: '', who: '' }], round: 0, history: [], pendingQ: '', passed: false, done: false },
+      level2: { steps: [{ text: '客户发来问题', who: 'human', fail: '' }, { text: '', who: '', fail: '' }, { text: '', who: '', fail: '' }], round: 0, history: [], pendingQ: '', passed: false, done: false },
       level3: { samples: [{ input: '', expect: '', label: 'good', actual: '' }, { input: '', expect: '', label: 'good', actual: '' }], round: 0, history: [], pendingQ: '', passed: false, done: false },
       level4: { risks: [{ when: '', cat: '', loss: '', how: '' }, { when: '', cat: '', loss: '', how: '' }, { when: '', cat: '', loss: '', how: '' }], round: 0, history: [], pendingQ: '', passed: false, done: false }
     },
@@ -403,7 +403,10 @@
   function formSteps(L, st) {
     var h = st.steps.map(function (s, i) {
       return '<div class="stepbox"><span class="num">' + (i + 1) + '</span>' +
+        '<div class="stepcol">' +
         '<input class="sin" data-i="' + i + '" placeholder="这一步做什么" value="' + esc(s.text) + '">' +
+        '<input class="sbreak" data-i="' + i + '" placeholder="这一步断了，用户看到什么？（最可能断的那步必填）" value="' + esc(s.fail || '') + '">' +
+        '</div>' +
         '<select class="swho" data-i="' + i + '">' +
         ['', 'human', 'model', 'rule'].map(function (w) {
           var t = w === '' ? '谁做？' : (w === 'human' ? '人' : (w === 'model' ? '模型' : '规则'));
@@ -428,10 +431,13 @@
     document.querySelectorAll('.swho').forEach(function (el) {
       el.onchange = function () { st.steps[+el.dataset.i].who = el.value; save(); };
     });
+    document.querySelectorAll('.sbreak').forEach(function (el) {
+      el.oninput = function () { st.steps[+el.dataset.i].fail = el.value; save(); };
+    });
     document.querySelectorAll('[data-del]').forEach(function (b) {
       b.onclick = function () { st.steps.splice(+b.dataset.del, 1); save(); renderLevel('level2'); };
     });
-    if ($('addstep')) $('addstep').onclick = function () { st.steps.push({ text: '', who: '' }); save(); renderLevel('level2'); };
+    if ($('addstep')) $('addstep').onclick = function () { st.steps.push({ text: '', who: '', fail: '' }); save(); renderLevel('level2'); };
     if ($('submit')) $('submit').onclick = function () { submitLevel('level2'); };
   }
 
