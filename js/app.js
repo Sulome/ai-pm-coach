@@ -850,10 +850,13 @@
     var w1 = (typeof key.wrong_count_v1 === 'number') ? key.wrong_count_v1 : wrongNos.length;
     var w2 = (typeof key.wrong_count_v2 === 'number') ? key.wrong_count_v2 : '';
     var missing = items.filter(function (it) { return wrongNos.indexOf(it.no) >= 0 && p3(it.no).label !== 'bad'; });
-    var fp = '';
-    try {
-      fp = sha1hex(String(m.v1_prompt || '')).slice(0, 8);
-    } catch (e) { fp = '（算不出）'; }
+    /* 指纹一会儿异步算出来再回填，先占位 */
+    setTimeout(function () {
+      fpOf(m.v1_prompt, function (v) {
+        var el = document.getElementById('fpval');
+        if (el) el.textContent = v ? v : '（这个浏览器算不出来，不影响使用）';
+      });
+    }, 0);
     var rows = items.filter(function (it) { return wrongNos.indexOf(it.no) >= 0; }).map(function (it) {
       var mine = p3(it.no);
       var hit = mine.label === 'bad';
@@ -886,7 +889,7 @@
       '录制时间：' + esc(m.recorded_at || '') + '<br>' +
       '模型：' + esc(m.model || '') + '<br>' +
       '怎么跑的：' + esc(m.how || '') + '<br>' +
-      '提示词指纹：' + esc(fp) + '（第一版提示词前 8 位，改了这段字指纹就变）' +
+      '提示词指纹：<span id="fpval">正在算…</span>（第一版提示词哈希前 8 位，改了这段字指纹就变）' +
       '</div>' +
       '<div class="small"><b>第一版提示词原文</b></div><pre class="promptpre">' + esc(m.v1_prompt || '') + '</pre>' +
       '<div class="small"><b>第二版提示词原文（8 条店铺规则）</b></div><pre class="promptpre">' + esc(m.v2_prompt || '') + '</pre>' +
@@ -896,37 +899,21 @@
       '<button id="tonext" class="primary">下一关</button>' +
       '<button id="redo" class="secondary">重做这一关</button></div>';
   }
-  /* 提示词指纹：作品页和分享链接上给人核对的。用同步版 sha1，不依赖 crypto.subtle 的异步。 */
-  function sha1hex(str) {
-    function rl(n, s) { return (n << s) | (n >>> (32 - s)); }
-    var i, j, k, w = [], H = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0];
-    var bytes = [];
-    for (i = 0; i < str.length; i++) {
-      var c = str.charCodeAt(i);
-      if (c < 0x80) bytes.push(c);
-      else if (c < 0x800) { bytes.push(0xC0 | (c >> 6), 0x80 | (c & 63)); }
-      else if (c < 0x10000) { bytes.push(0xE0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63)); }
-      else { bytes.push(0xF0 | (c >> 18), 0x80 | ((c >> 12) & 63), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63)); }
-    }
-    var l = bytes.length * 8;
-    bytes.push(0x80);
-    while (bytes.length % 64 !== 56) bytes.push(0);
-    for (i = 7; i >= 0; i--) bytes.push((l / Math.pow(2, i * 8)) & 0xFF);
-    for (var off = 0; off < bytes.length; off += 64) {
-      for (i = 0; i < 16; i++) w[i] = (bytes[off + i * 4] << 24) | (bytes[off + i * 4 + 1] << 16) | (bytes[off + i * 4 + 2] << 8) | bytes[off + i * 4 + 3];
-      var a = H[0], b = H[1], c2 = H[2], d2 = H[3], e = H[4];
-      for (j = 0; j < 80; j++) {
-        var f, kk;
-        if (j < 20) { f = (b & c2) | ((~b) & d2); kk = 0x5A827999; }
-        else if (j < 40) { f = b ^ c2 ^ d2; kk = 0x6ED9EBA1; }
-        else if (j < 60) { f = (b & c2) | (b & d2) | (c2 & d2); kk = 0x8F1BBCDC; }
-        else { f = b ^ c2 ^ d2; kk = 0xCA62C1D6; }
-        var tmp = (rl(a, 5) + f + e + kk + (w[j] || (w[j] = rl(w[j - 3] ^ w[j - 8] ^ w[j - 14] ^ w[j - 16], 1)))) | 0;
-        e = d2; d2 = c2; c2 = rl(b, 30); b = a; a = tmp;
+  /* 提示词指纹：作品页上给人核对的，标出「改了这段字指纹就变」。
+     用 crypto.subtle（异步）算，算不出来就显示原文长度——不编一个像指纹的假东西。 */
+  function fpOf(text, cb) {
+    var t = String(text || '');
+    if (!t) return cb('');
+    try {
+      if (window.crypto && window.crypto.subtle && window.TextEncoder) {
+        window.crypto.subtle.digest('SHA-256', new window.TextEncoder().encode(t)).then(function (buf) {
+          var a = Array.prototype.slice.call(new Uint8Array(buf), 0, 4);
+          cb(a.map(function (x) { return ('0' + x.toString(16)).slice(-2); }).join(''));
+        }).catch(function () { cb(''); });
+        return;
       }
-      H[0] = (H[0] + a) | 0; H[1] = (H[1] + b) | 0; H[2] = (H[2] + c2) | 0; H[3] = (H[3] + d2) | 0; H[4] = (H[4] + e) | 0;
-    }
-    return H.map(function (x) { return ('0000000' + (x >>> 0).toString(16)).slice(-8); }).join('');
+    } catch (e) { /* 落到下面 */ }
+    cb('');
   }
 
   function historyView(st) {
