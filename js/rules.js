@@ -60,7 +60,7 @@
     system: COMMON_HEAD + '\n\n【本关追问规则】\n' +
       '他每个需求都会给一个判断和一条理由。你只挑其中最有争议的那个追，不要三个都追。\n' +
       '情况 A：他写「该用模型」。追问代价和兜底。\n' +
-      '  说得出具体对象（客户/老板/自己）+ 具体损失（退款、重做、投诉、赔钱）→ pass\n' +
+      '  说得出具体对象（客户/老板/自己）+ 具体损失（退款、重做、投诉、赔钱）→ pass。「两百块」「十来单」这种中文数字和阿拉伯数字一样算给了数。\n' +
       '  只说「体验不好」「影响口碑」这种没对象也说不清损失的 → half，追一句「具体是谁、具体损失什么，说一个数或者一件事」\n' +
       '  说「不会有损失」→ fail，任何模型都会错，问他凭什么这么肯定\n' +
       '情况 B：他写「该用规则」。追问边界外的边角案例。\n' +
@@ -73,11 +73,15 @@
       var t = lastReply || '';
       if (!t) return { verdict: 'half', missing: '你还没说这判断错了以后会怎样。' };
       var hasWho = /(客户|用户|老板|自己|售前|同事|公司|部门)/.test(t);
-      var hasNum = /[0-9]|几万|几十|一人|一天/.test(t);
+      // 中文数字也算数：宋总日常说「赔两百块」「一天十来单」，不能只认阿拉伯数字。
+      var hasNum = /[0-9]|[一二三四五六七八九十百千万两三几][来多几]?\s*(?:秒|分钟|分|小时|天|周|月|年|条|次|成|单|件|个|块|元|人|倍|万|千)/.test(t);
       var hasLoss = /(损失|赔|亏|退款|重做|投诉|返工|丢单|绩效|成本|时间|多付|少收|收错|算错|错单|退单|赔钱)/.test(t);
       var hedge = /(综合考虑|多维度|权衡|看情况|说不准|不好说)/.test(t);
       if (/(不会有|没有|不可能有).{0,4}(损失|错)/.test(t)) return { verdict: 'fail', missing: '任何模型都会错。你说不会出错，等于没给它留后手。' };
+      // 「影响口碑」「体验不好」：说得出有损失但没对象没数 → half，追具体。
+      var softLoss = /(口碑|体验不好|体验差|影响体验|信任|感受|不满意|不爽)/.test(t);
       if (hedge && !hasNum) return { verdict: 'half', missing: '你说了方向，但没给数字，也没说具体是谁。' };
+      if (softLoss && !hasNum) return { verdict: 'half', missing: '提到的人和损失还太笼统，说一个数或一件事。' };
       if (hasWho && hasLoss && hasNum) return { verdict: 'pass', missing: '' };
       if (hasLoss || hasWho) return { verdict: 'half', missing: '提到的人和损失还太笼统，说一个数或一件事。' };
       return { verdict: 'fail', missing: '没说出错以后会伤到谁、伤多少。' };
@@ -184,7 +188,7 @@
       '  说「它答得挺好」→ half，让他写一条能把这题问倒的改写\n' +
       '  说不出来 → fail\n' +
       '情况 B：追「错的」样本。追问错的具体样子。\n' +
-      '  能写出模型那句错误的原话（或接近原话的复述）→ pass\n' +
+      '  能写出模型那句错误的原话（或接近原话的复述，包括「回了一句…」「答的是…」这种引法）→ pass\n' +
       '  只写「答偏了」「答错了」这种标签 → half，追一句「它具体说了什么」\n' +
       '  写不出 → fail，等于他没真跑过\n' +
       '禁止出的题：「你怎么设计评测集的」「你觉得评测重要吗」。',
@@ -193,9 +197,17 @@
       var t = lastReply || '';
       if (!t) return { verdict: 'half', missing: '你还没说这条为什么算对或算错。' };
       var quoted = /[「“"].+[」”"]/.test(t);
-      var concrete = /(它说|回答成|答成了|给出的|原话|字面)/.test(t);
+      // 「回了一句」「答的是」这类说法同样算写出原话，不能只认「它说」。
+      var VERB = /(它说|他说|回答说|回了一句|回了|答的是|答成了|答成|回答成|回答的是|说的是|写的是|给的是|回的是|输出的是|输出|原话|字面)/;
+      var m = t.match(/(?:它说|他说|回答说|回了一句|回了|答的是|答成了|答成|回答成|回答的是|说的是|写的是|给的是|回的是|输出的是|输出|原话是?|字面)([\s\S]*)$/);
+      var tail = m ? m[1].replace(/[\s，。、；：！？“”「」‘’"'（）()]/g, '') : '';
+      // 说清了「它错在哪」：混了/分不清/本该…这类对照
+      var contrast = /(混了|搞混|没分清|分不清|当成|以为是|本该|应该|却|但是|反而|错在|不该|漏了)/.test(t);
       var vague = /(答偏|答错|不太准|不准确|质量差|效果不好)/.test(t);
-      if (quoted || concrete) return { verdict: 'pass', missing: '' };
+      var saidOriginal = quoted || (VERB.test(t) && tail.length >= 3);
+      if (quoted) return { verdict: 'pass', missing: '' };
+      if (saidOriginal && (contrast || tail.length >= 6)) return { verdict: 'pass', missing: '' };
+      if (saidOriginal) return { verdict: 'half', missing: '你说出了它说的那句，但没说清它错在哪——你期望的应该是什么？' };
       if (vague) return { verdict: 'half', missing: '你只给了标签，没给它的原话。它具体说了哪几个字？' };
       return { verdict: 'fail', missing: '没说清这条错在哪里，等于没真跑过。' };
     }
@@ -226,7 +238,8 @@
     system: COMMON_HEAD + '\n\n【本关追问规则】\n' +
       '先看第三列（你怎么知道它坏了）。整张表最可能空的就是这一列。\n' +
       '情况 A：第三列空着，或只有「加强监控」这类万能话。直接判 half，回：这一列空着，等于你打算靠用户骂你才发现。换成：上线以后你每天看哪个数、到多少算不对、谁来看？\n' +
-      '  说得出「看什么 + 多少算异常 + 谁看」三样里至少两样 → pass\n' +
+      '  「多少算异常」是必须项：只说得清看什么、谁看，没说多少算不对 → half，追一句「到多少算不对，给我一个数」。\n' +
+      '  说得出「多少算异常」，并且说得出「看什么」或「谁看」之一 → pass\n' +
       '  只说得出一句「每天抽几条看」→ half，进情况 B\n' +
       '  三样都说不出 → fail\n' +
       '情况 B：他只写了「每天抽 5 条看」这种最土的办法。不要打回，这是合格起点。追：那第 6 条又是新的错，你怎么办？抽到下个月抽不过来了怎么办？\n' +
@@ -243,17 +256,18 @@
     fallback: function (hw, round, lastReply) {
       var t = lastReply || '';
       if (!t) return { verdict: 'half', missing: '你还没说坏了以后怎么发现。' };
-      var metric = /(看|盯|监控|统计|指标|数字|率|次数)/.test(t);
-      var threshold = /[0-9]|超过|低于|多少/.test(t);
-      var owner = /(谁|我|我们|他|她|人|同事)/.test(t);
+      var metric = /(看|盯|监控|统计|指标|数字|率|次数|量|条数|占比)/.test(t);
+      // 「多少算不对」是必须项：只说「我每天看一下」不算过关。
+      var threshold = /[0-9]|[一二三四五六七八九十百千万两三几][来多几]?\s*(?:秒|分钟|小时|天|周|月|条|次|成|单|件|个|块|元|人|倍|%|％)|超过|超出|低于|高于|不到|少于|大于|以上|以下|阈值|标准线|多少算/.test(t);
+      var owner = /(谁|我|我们|他|她|专人|同事|值班|运营|客服主管)/.test(t);
       var upgrade = /(类目|分类|按类|固定检查|抽查|规则|告警|报警)/.test(t);
       var vague = /(加强监控|多关注|多抽点|注意一下)/.test(t);
       if (vague && !threshold) return { verdict: 'half', missing: '「加强监控」等于没说。看哪个数、多少算不对、谁来看？' };
-      var n = (metric ? 1 : 0) + (threshold ? 1 : 0) + (owner ? 1 : 0);
-      if (n >= 2) return { verdict: 'pass', missing: '' };
-      if (upgrade) return { verdict: 'pass', missing: '' };
-      if (n === 1) return { verdict: 'half', missing: '还差一样：看什么、多少算异常、谁来看。' };
-      return { verdict: 'fail', missing: '没说出怎么发现它坏了。' };
+      if (!threshold) return { verdict: 'half', missing: '你说了去看，但没说「多少算不对」。给一个数或者一条线，不然谁看都一样。' };
+      var n = (metric ? 1 : 0) + (owner ? 1 : 0);
+      if (n >= 1) return { verdict: 'pass', missing: '' };
+      if (upgrade) return { verdict: 'half', missing: '升级办法有了，但少了最前一步：哪个数一到多少就说明它开始错了？' };
+      return { verdict: 'half', missing: '有阈值，但没说看哪个数、也没说谁来看。' };
     }
   };
 
