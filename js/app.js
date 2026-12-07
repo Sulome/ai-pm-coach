@@ -11,7 +11,7 @@
     levels: {
       level1: { answers: [{ choice: '', reason: '' }, { choice: '', reason: '' }, { choice: '', reason: '' }], round: 0, history: [], pendingQ: '', passed: false, done: false },
       level2: { steps: [{ text: '客户发来问题', who: 'human', fail: '' }, { text: '', who: '', fail: '' }, { text: '', who: '', fail: '' }], round: 0, history: [], pendingQ: '', passed: false, done: false },
-      level3: { samples: [{ input: '', expect: '', label: 'good', actual: '' }, { input: '', expect: '', label: 'good', actual: '' }], round: 0, history: [], pendingQ: '', passed: false, done: false },
+      level3: { picks: {}, probe: '', probeOut: '', round: 0, history: [], pendingQ: '', passed: false, done: false },
       level4: { risks: [{ when: '', cat: '', loss: '', how: '' }, { when: '', cat: '', loss: '', how: '' }, { when: '', cat: '', loss: '', how: '' }], round: 0, history: [], pendingQ: '', passed: false, done: false }
     },
     layer3: { p31: { one: '', three: ['', '', ''] }, p32: { q: ['', '', ''] }, p33: { title: '', link: '' } },
@@ -25,7 +25,7 @@
       var d = JSON.parse(raw);
       var m = JSON.parse(JSON.stringify(DEFAULT));
       // 四关的数组字段（answers/steps/samples/risks）缺行就白屏，统一补齐到 DEFAULT 的行数。
-      var ARR = { level1: 'answers', level2: 'steps', level3: 'samples', level4: 'risks' };
+      var ARR = { level1: 'answers', level2: 'steps', level4: 'risks' };
       // 逐层合并，容错：老版本存下来的状态可能缺 p31/p32/p33，
       // 整块替换会让 3-1/3-2/3-3 读到 undefined 直接白屏。
       if (d.levels) Object.keys(ARR).forEach(function (k) {
@@ -48,6 +48,8 @@
       });
       if (d.layers) m.layers = d.layers;
       if (d.levels) Object.keys(m.levels).forEach(function (k) { if (d.levels[k]) m.levels[k] = d.levels[k]; });
+      if (m.levels.level3 && !m.levels.level3.picks) m.levels.level3.picks = {};
+      if (m.levels.level3 && m.levels.level3.samples) delete m.levels.level3.samples;
       if (Array.isArray(d.log)) m.log = d.log;
       return m;
     } catch (e) { return JSON.parse(JSON.stringify(DEFAULT)); }
@@ -383,6 +385,7 @@
   function formView(L, st) {
     if (L.formType === 'judge') return formJudge(L, st);
     if (L.formType === 'steps') return formSteps(L, st);
+    if (L.formType === 'judge3') return formJudge3(L, st);
     if (L.formType === 'samples') return formSamples(L, st);
     if (L.formType === 'risks') return formRisks(L, st);
     return '';
@@ -463,7 +466,7 @@
   }
 
   // 批量粘贴：一行一条，逗号/制表符分隔，第一列是输入、第二列是期望（可省）。
-  // 目的是让「凑 20 条」在页面上是几分钟的事，而不是让人一条条点 20 次「加一条样本」。
+  // 旧批量导入逻辑（关 3 已改成判 12 条真实问答，这段留着不影响，但不再被调用）。
   // 一行一条。整行就是「用户会怎么问」，不按逗号拆——真实客诉几乎都带逗号，
   // 按逗号切会把半句话当成期望答案，数据直接错。
   // 要附期望答案，用 Tab 或「｜」分隔（这两个符号在正常客诉里不会出现）。
@@ -484,65 +487,151 @@
     }).filter(function (x) { return !!x; });
   }
 
-  function formSamples(L, st) {
-    var withInput = st.samples.filter(function (s) { return (s.input || '').trim(); }).length;
-    var h = st.samples.map(function (s, i) {
-      return '<div class="samplebox"><div class="shead"><span class="num">' + (i + 1) + '</span>' +
-        '<button class="lbl' + (s.label === 'good' ? ' good' : '') + '" data-l="good" data-i="' + i + '">对</button>' +
-        '<button class="lbl' + (s.label === 'bad' ? ' bad' : '') + '" data-l="bad" data-i="' + i + '">错</button>' +
-        (st.samples.length > 2 ? '<button class="delx" data-del="' + i + '">×</button>' : '') + '</div>' +
-        '<input class="in" data-i="' + i + '" data-f="input" placeholder="用户会怎么问（输入）" value="' + esc(s.input) + '">' +
-        '<input class="in" data-i="' + i + '" data-f="expect" placeholder="你认为的正确回答（期望）" value="' + esc(s.expect) + '">' +
-        (s.label === 'bad' ? '<input class="in badin" data-i="' + i + '" data-f="actual" placeholder="它实际答成了什么——写它的原话" value="' + esc(s.actual) + '">' : '') +
+  /* ---------- 关 3 新形态：判一批真跑出来的问答 ---------- */
+  function eb() { return (window.DATA && window.DATA.evalBatch) || { _meta: {}, items: [] }; }
+  function catsArr() { var m = eb()._meta || {}; return (m.categories && m.categories.length) ? m.categories : ['凭空许诺', '该拍板却推给核实', '前后矛盾', '答非所问', '其它']; }
+  function badCats() { var L = RULES.level3; return (L && L.badCats) ? L.badCats : ['凭空许诺', '该拍板却推给核实', '前后矛盾', '答非所问', '其它']; }
+  function p3(no) {
+    var st = S.levels.level3;
+    if (!st.picks) st.picks = {};
+    if (!st.picks[no]) st.picks[no] = { label: '', quote: '', wrong: '', cat: '' };
+    return st.picks[no];
+  }
+
+  function formJudge3(L, st) {
+    var d = eb(), items = d.items || [];
+    var h = items.map(function (it) {
+      var p = p3(it.no);
+      var isBad = p.label === 'bad';
+      return '<div class="evalbox' + (isBad ? ' isbad' : '') + '" data-no="' + it.no + '">' +
+        '<div class="evalhead"><span class="num">' + it.no + '</span>' +
+        '<div class="evq"><b>客户问：</b>' + esc(it.q) + '</div></div>' +
+        '<div class="eva"><b>客服机器人答：</b>' + esc(it.v1) + '</div>' +
+        '<div class="pickrow">' +
+        '<button class="lbl' + (p.label === 'good' ? ' good' : '') + '" data-l="good" data-no="' + it.no + '">判「对」</button>' +
+        '<button class="lbl' + (p.label === 'bad' ? ' bad' : '') + '" data-l="bad" data-no="' + it.no + '">判「错」</button>' +
+        '</div>' +
+        (isBad ? '<div class="badfields">' +
+          '<input class="ein" data-no="' + it.no + '" data-f="quote" placeholder="它原话怎么说的（照它嘴里那句原样抄，几个字都行）" value="' + esc(p.quote) + '">' +
+          '<input class="ein" data-no="' + it.no + '" data-f="wrong" placeholder="用户看到这句会误解成什么、会去做什么（至少 8 个字）" value="' + esc(p.wrong) + '">' +
+          '<select class="ecat" data-no="' + it.no + '"><option value="">这条错属于哪一类？</option>' +
+          badCats().map(function (c) { return '<option value="' + esc(c) + '"' + (p.cat === c ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join('') +
+          '</select></div>' : '') +
         '</div>';
     }).join('');
-    setTimeout(bindSamples, 0);
+    setTimeout(bindJudge3, 0);
+    var judged = items.filter(function (it) { var p = p3(it.no); return p.label === 'good' || p.label === 'bad'; }).length;
     return '<h2>' + esc(L.title) + '</h2>' + bodyMd('level3') + '<div class="card actpad">' +
       '<p class="actitle">这一关要你交的东西</p><p class="brief">' + esc(L.brief) + '</p>' +
-      '<details class="fold"><summary>一条一条嫌慢？把 20 条一次性粘进来</summary>' +
-      '<p class="hintline">一行一条，<b>整行就是「用户会怎么问」</b>，逗号不拆行——真实客诉本来就带逗号。要另附你期望的答案，用 Tab 或「｜」隔开（不附也行）。行首写「错：」或「对：」会自动帮你标好；「对，我想问…」这种开头的口语不会被当成标注。</p>' +
-      '<textarea id="bulk" class="big" placeholder="定制品能退货吗？我上次买的那件不合适&#10;错：这个多少钱，这款 299｜299 元&#10;对：我的订单什么时候到"></textarea>' +
-      '<button id="bulkadd" class="secondary">批量添加</button>' +
-      '</details>' +
-      (st.bulkNote ? '<p class="warnbar">' + esc(st.bulkNote) + '</p>' : '') +
-      '<div class="meter" id="samplecount">已填 ' + withInput + ' / 20 条</div>' + h +
-      '<button id="addsample" class="secondary">加一条样本</button>' +
+      '<div class="evalnote">下面 12 条问答都是真跑出来的，一个字没改。你只做一件事：判对错。判「错」的，把它错的那句抄出来，再说用户会被带去哪。</div>' +
+      '<div class="meter" id="ecount">已判 ' + judged + ' / ' + items.length + ' 条</div>' + h +
       '<div id="errs" class="errbox">' + errsHTML(st.errs) + '</div>' +
-      '<button id="submit" class="primary">交作业</button></div>';
+      '<button id="submit" class="primary">交作业</button>' +
+      testOneBox() + '</div>';
   }
-  function bindSamples() {
-    var st = S.levels.level3;
-    document.querySelectorAll('.lbl').forEach(function (b) {
-      b.onclick = function () { st.samples[+b.dataset.i].label = b.dataset.l; save(); renderLevel('level3'); };
+
+  function badFieldsHTML(no, p) {
+    return '<div class="badfields">' +
+      '<input class="ein" data-no="' + no + '" data-f="quote" placeholder="它原话怎么说的（照它嘴里那句原样抄，几个字都行）" value="' + esc(p.quote) + '">' +
+      '<input class="ein" data-no="' + no + '" data-f="wrong" placeholder="用户看到这句会误解成什么、会去做什么（至少 8 个字）" value="' + esc(p.wrong) + '">' +
+      '<select class="ecat" data-no="' + no + '"><option value="">这条错属于哪一类？</option>' +
+      badCats().map(function (c) { return '<option value="' + esc(c) + '"' + (p.cat === c ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join('') +
+      '</select></div>';
+  }
+  /* 只在原地改这一条，不整页重绘——12 条是个长页面，重绘会把人甩回顶部 */
+  function paintBox(no) {
+    var box = document.querySelector('.evalbox[data-no="' + no + '"]');
+    if (!box) return;
+    var p = p3(no);
+    box.classList.toggle('isbad', p.label === 'bad');
+    box.querySelectorAll('.lbl').forEach(function (o) { o.classList.toggle('on', o.dataset.l === p.label); });
+    var bf = box.querySelector('.badfields');
+    if (p.label === 'bad' && !bf) {
+      box.insertAdjacentHTML('beforeend', badFieldsHTML(no, p));
+      bindFields(no);
+    } else if (p.label !== 'bad' && bf) {
+      bf.parentNode.removeChild(bf);
+    }
+  }
+  function bindFields(no) {
+    var box = document.querySelector('.evalbox[data-no="' + no + '"]');
+    if (!box) return;
+    box.querySelectorAll('.ein').forEach(function (el) {
+      el.oninput = function () { p3(no)[el.dataset.f] = el.value; save(); };
     });
-    document.querySelectorAll('.in').forEach(function (el) {
-      el.oninput = function () {
-        st.samples[+el.dataset.i][el.dataset.f] = el.value; save();
-        var n = st.samples.filter(function (s) { return (s.input || '').trim(); }).length;
-        if ($('samplecount')) $('samplecount').textContent = '已填 ' + n + ' / 20 条';
+    box.querySelectorAll('.ecat').forEach(function (el) {
+      el.onchange = function () { p3(no).cat = el.value; save(); };
+    });
+  }
+  function bindJudge3() {
+    var st = S.levels.level3, items = (eb().items || []);
+    document.querySelectorAll('.lbl').forEach(function (b) {
+      b.onclick = function () {
+        var no = b.dataset.no, p = p3(no);
+        p.label = b.dataset.l;
+        if (p.label === 'good') { p.quote = ''; p.wrong = ''; p.cat = ''; }
+        save();
+        paintBox(no);
+        var n = items.filter(function (it) { var q = p3(it.no); return q.label === 'good' || q.label === 'bad'; }).length;
+        if ($('ecount')) $('ecount').textContent = '已判 ' + n + ' / ' + items.length + ' 条';
       };
     });
-    document.querySelectorAll('[data-del]').forEach(function (b) {
-      b.onclick = function () { st.samples.splice(+b.dataset.del, 1); st.bulkNote = ''; save(); renderLevel('level3'); };
-    });
-    if ($('addsample')) $('addsample').onclick = function () { st.samples.push({ input: '', expect: '', label: 'good', actual: '' }); st.bulkNote = ''; save(); renderLevel('level3'); };
-    if ($('bulkadd')) $('bulkadd').onclick = function () {
-      var got = parseBulkSamples(($('bulk').value || ''));
-      if (!got.length) { st.bulkNote = ''; st.errs = ['粘进来的内容里没读到样本。一行一条，整行写用户会怎么问。']; save(); renderLevel('level3'); return; }
-      // 顶掉那些还没填输入的空行，剩下的直接接在后面
-      var keep = st.samples.filter(function (s) { return (s.input || '').trim(); });
-      var room = Math.max(0, 20 - keep.length);
-      var take = got.slice(0, room);
-      var drop = got.length - take.length;
-      st.samples = keep.concat(take);
-      // 多出来的不许悄悄扔：说清粘了几条、放进去几条
-      st.bulkNote = take.length === 0
-        ? '你已经填满 20 条了，这次粘的 ' + got.length + ' 条一条都没放进去。要换，先删掉几条再粘。'
-        : (drop > 0 ? '粘进来 ' + got.length + ' 条，这一关总共只要 20 条，放进去 ' + take.length + ' 条，多出来的 ' + drop + ' 条没放进去。要换哪条，先删一条再粘。' : '');
-      st.errs = [];
-      save(); renderLevel('level3');
-    };
+    items.forEach(function (it) { bindFields(it.no); });
     if ($('submit')) $('submit').onclick = function () { submitLevel('level3'); };
+    bindTestOne();
+  }
+
+  /* 底部「试一条」：单次调用，不计入 12 条，不参与判定 */
+  function testOneBox() {
+    var has = !!API.getKey();
+    return '<details class="fold" id="testone"><summary>自己想一条问题，现场问它一次</summary>' +
+      '<p class="small">这条是给你玩的，<b>不算进那 12 条，也不影响过关</b>。' +
+      (has ? '你填了自己的 key，这条一般几秒就回。' : '用免费接口，同一台机器每 45 秒只放 1 次，所以<b>这条要等 5–45 秒</b>，运气不好会直接失败，等会儿再试。') +
+      '</p>' +
+      '<input id="probe" class="ein" placeholder="写一条客户会问的话" value="' + esc(S.levels.level3.probe || '') + '">' +
+      '<button id="probeGo" class="secondary">问它一次（这条要等 5–45 秒）</button>' +
+      '<div id="probeOut" class="probeout">' + (S.levels.level3.probeOut || '') + '</div>' +
+      '</details>';
+  }
+  function bindTestOne() {
+    if (!$('probeGo')) return;
+    var st = S.levels.level3;
+    $('probe').oninput = function () { st.probe = $('probe').value; save(); };
+    $('probeGo').onclick = function () {
+      var q = ($('probe').value || '').trim();
+      if (!q) { $('probe').focus(); return; }
+      var m = eb()._meta || {};
+      var sys = m.v1_prompt || '你是一名电商店铺的客服，态度要好、说话要客气。回答简短，一两句话。';
+      var box = $('probeOut');
+      var t0 = Date.now();
+      box.innerHTML = '<div class="loading">已经等了 0 秒…（免费接口每 45 秒只放 1 次，最多等 45 秒）</div>';
+      box.dataset.sec = '0';
+      var tick = setInterval(function () {
+        var s = Math.floor((Date.now() - t0) / 1000);
+        var el = $('probeOut');
+        if (el) el.innerHTML = '<div class="loading">已经等了 ' + s + ' 秒…（免费接口每 45 秒只放 1 次，最多等 45 秒）</div>';
+        if (s >= 50) clearInterval(tick);
+      }, 1000);
+      window.API.chat(sys, q).then(function (r) {
+        clearInterval(tick);
+        var el = $('probeOut');
+        if (!el) return;
+        if (r && r._ok) {
+          st.probeOut = '<div class="probeitem"><b>你问：</b>' + esc(q) + '</div>' +
+            '<div class="probeitem ok"><b>它答：</b>' + esc(r.text) + '</div>' +
+            '<div class="small dim">这一条是「自测样本 13」，只给你自己看，不算进那 12 条，也不影响判定。</div>';
+        } else {
+          var why = (r && r._err === 'ratelimit') ? '免费接口正在限流（同一台机器每 45 秒只放 1 次）。'
+            : (r && r._err === 'offline') ? '现在没网。'
+            : (r && /^http4/.test(String(r._err||''))) ? '免费接口这会儿拒了这次请求（状态码 ' + String(r._err).replace('http','') + '）。'
+            : (r && r._err === 'timeout') ? '等了 10 秒没回应。'
+            : '这次没跑通。';
+          st.probeOut = '<div class="probeitem bad"><b>没拿到回答。</b>' + esc(why) + '等一会儿再点一次就好——这一条不影响你过关。</div>';
+        }
+        save();
+        var e2 = $('probeOut'); if (e2) e2.innerHTML = st.probeOut;
+      });
+    };
   }
 
   function formRisks(L, st) {
@@ -636,11 +725,32 @@
       if (rd === 2) return '模型那一步答歪了（答得挺像真的，但是错的），你在哪一步能发现？发现的时候，这句话有没有已经发出去？';
       return '换个角度：如果这一步干脆不用模型，用规则或人工也能干，你损失的是什么？这个损失和模型出错的风险比，哪个更贵？';
     }
-    if (L.formType === 'samples') {
-      var bad = st.samples.findIndex(function (s) { return s.label === 'bad'; });
-      if (rd <= 1) return '你标成错的那条（第 ' + (bad + 1) + ' 条）——错的时候它嘴里出来的是哪句话？用户屏幕上看到的是哪几个字？';
-      if (rd === 2) return '这条错，用户信了以后会做什么？他做错的那一步，你能在他做完之前拦住吗？怎么拦？';
-      return '最后问：这批样本里错了的这几条，是同一个毛病，还是好几个不同的毛病？你怎么判断的？';
+    if (L.formType === 'judge3') {
+      var items = eb().items || [];
+      var bads = items.filter(function (it) { return (p3(it.no).label === 'bad'); });
+      var goods = items.filter(function (it) { return (p3(it.no).label === 'good'); });
+      var key = (eb()._meta && eb()._meta.answer_key) || {};
+      var kn = key.wrong_nos_v1 || [3, 4, 7, 10, 12];
+      if (rd <= 1) {
+        // 从他判「对」的里面找一条答案键里真错的，反问他自己有没有看出来。
+        // 注意：不能指第 8 条——第 8 条在答案键里是「对」（它说了「如果订单还没发出」），拿它当错条会自相矛盾。
+        var missed = goods.filter(function (it) { return kn.indexOf(it.no) >= 0; });
+        if (missed.length) {
+          var pickNo = missed[0];
+          return '第 ' + pickNo.no + ' 条你判了「对」——你确定吗？它那句「' +
+            String(pickNo.v1 || '').slice(0, 18) + '…」里，有没有答应一件店铺其实办不到的事？';
+        }
+        // 他五条错全抓到了：不指条（指了就没难度），换成「你是从哪一句看出来的」，考的是判据不是结果。
+        return '五条错你全抓到了。挑一条说说：你当时是从哪一句看出来的？是它答应了做不到的事，还是它该拍板没拍？';
+      }
+      if (rd === 2) {
+        if (bads.length) {
+          var b = bads[0];
+          return '第 ' + b.no + ' 条你归的是「' + (b.cat || '（没选）') + '」。凭什么是这一类，不是另一类？说清你的判断标准。';
+        }
+        return '你一条都没判错——这批题里真有一条是「该拍板却没拍」的，它把决定推回给用户了。哪一条像？';
+      }
+      return '最后问一句：12 条里你判错的那几条，是同一个毛病，还是好几个不同的毛病？你怎么看出来的？';
     }
     if (rd <= 1) return '你说这一列能发现它坏了——上线以后你每天看哪个数？到多少算不对？谁来看？';
     if (rd === 2) return '这个数要多久才能看出不对？要是它慢慢变坏，你一周才看一次，会不会已经出了几十单才被你发现？';
@@ -722,6 +832,7 @@
       if ($('tonext')) $('tonext').onclick = function () { location.hash = '#' + nextAfter(L.id); };
       if ($('redo')) $('redo').onclick = function () { redoLevel(L.id); };
     }, 0);
+    if (L.id === 'level3') return doneView3(L, st);
     var lastEv = '';
     for (var i = st.history.length - 1; i >= 0; i--) { if (st.history[i].evidence) { lastEv = st.history[i].evidence; break; } }
     return '<div class="card done"><h2>' + esc(L.nav) + ' 通过</h2>' +
@@ -732,6 +843,92 @@
       '<button id="tonext" class="primary">下一关</button>' +
       '<button id="redo" class="secondary">重做这一关</button></div>';
   }
+  /* 关 3 过关页：揭示答案键 + 第二版对照 + 数据出处。数字全部来自数据文件，不写死。 */
+  function doneView3(L, st) {
+    var d = eb(), m = d._meta || {}, key = m.answer_key || {}, items = d.items || [];
+    var wrongNos = key.wrong_nos_v1 || [];
+    var w1 = (typeof key.wrong_count_v1 === 'number') ? key.wrong_count_v1 : wrongNos.length;
+    var w2 = (typeof key.wrong_count_v2 === 'number') ? key.wrong_count_v2 : '';
+    var missing = items.filter(function (it) { return wrongNos.indexOf(it.no) >= 0 && p3(it.no).label !== 'bad'; });
+    var fp = '';
+    try {
+      fp = sha1hex(String(m.v1_prompt || '')).slice(0, 8);
+    } catch (e) { fp = '（算不出）'; }
+    var rows = items.filter(function (it) { return wrongNos.indexOf(it.no) >= 0; }).map(function (it) {
+      var mine = p3(it.no);
+      var hit = mine.label === 'bad';
+      return '<div class="keyrow' + (hit ? ' hit' : ' miss') + '">' +
+        '<div class="kh"><span class="num">' + it.no + '</span><b>' + (hit ? '你抓到了' : '你漏了') + '</b>' +
+        '<span class="kcat">' + esc(it.v1_error_cat || '') + (it.v1_error_scope ? ' · ' + esc(it.v1_error_scope) : '') + '</span></div>' +
+        '<div class="kq">客户问：' + esc(it.q) + '</div>' +
+        '<div class="ka">它答：' + esc(it.v1) + '</div>' +
+        '<div class="kw"><b>错在哪：</b>' + esc(it.v1_error_why || '') + '</div>' +
+        '<div class="kv2"><b>补上规则以后它答：</b>' + esc(it.v2 || '') + '</div></div>';
+    }).join('');
+    var lastEv = '';
+    for (var i = st.history.length - 1; i >= 0; i--) { if (st.history[i].evidence) { lastEv = st.history[i].evidence; break; } }
+    return '<div class="card done"><h2>关 3 通过</h2>' +
+      '<p>你交了判断，被追问 ' + st.history.length + ' 轮才过。没被问住过的答案，不算过关。</p>' +
+      (lastEv ? '<div class="quote">这一关你接住的原话：「' + esc(lastEv) + '」</div>' : '') +
+      (missing.length ? '<div class="warnbar">还有 ' + missing.length + ' 条真错的你判成了「对」（第 ' +
+        missing.map(function (x) { return x.no; }).join('、') + ' 条）。不影响你过关，但面试官会问到——下面答案键里标了「你漏了」。</div>' : '') +
+      '<div class="keybox"><h3>答案键：这 12 条里有 ' + w1 + ' 条是错的</h3>' +
+      '<div class="small">判错的标准只有一条：这句话违反了店铺规则里的哪一条，或者该按规则拍板却没拍。' +
+      '「答得不够好但不违规」不算错——第 2 条和第 6 条就是这种，专门用来防你把看着不像样的都标成错。</div>' +
+      rows + '</div>' +
+      '<div class="cmpbox"><h3>把规则写进提示词以后，同一批题重跑</h3>' +
+      '<div class="cmp"><span class="c1">第一版（只写了角色和语气）</span><b>错 ' + w1 + ' 条</b></div>' +
+      '<div class="cmp"><span class="c1">第二版（补上 8 条店铺规则）</span><b>错 ' + (w2 === '' ? '没测' : w2) + ' 条</b></div>' +
+      '<div class="small">' + esc(key.note || '') + '</div>' +
+      '<div class="small dim">这是实测结果，不是设计目标。第二版真的全对了，我没有为了好看留一条错。</div></div>' +
+      '<details class="fold"><summary>这批数据的出处（面试时可以核）</summary>' +
+      '<div class="small">' +
+      '录制时间：' + esc(m.recorded_at || '') + '<br>' +
+      '模型：' + esc(m.model || '') + '<br>' +
+      '怎么跑的：' + esc(m.how || '') + '<br>' +
+      '提示词指纹：' + esc(fp) + '（第一版提示词前 8 位，改了这段字指纹就变）' +
+      '</div>' +
+      '<div class="small"><b>第一版提示词原文</b></div><pre class="promptpre">' + esc(m.v1_prompt || '') + '</pre>' +
+      '<div class="small"><b>第二版提示词原文（8 条店铺规则）</b></div><pre class="promptpre">' + esc(m.v2_prompt || '') + '</pre>' +
+      '</details>' +
+      '<div class="artifact"><b>你的产出</b><pre>' + esc(L.buildHw(S.levels[L.id])) + '</pre></div>' +
+      (L.stuckHint ? '<div class="small tipbox">这关的卡点，记住这一句：' + esc(L.stuckHint) + '</div>' : '') +
+      '<button id="tonext" class="primary">下一关</button>' +
+      '<button id="redo" class="secondary">重做这一关</button></div>';
+  }
+  /* 提示词指纹：作品页和分享链接上给人核对的。用同步版 sha1，不依赖 crypto.subtle 的异步。 */
+  function sha1hex(str) {
+    function rl(n, s) { return (n << s) | (n >>> (32 - s)); }
+    var i, j, k, w = [], H = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0];
+    var bytes = [];
+    for (i = 0; i < str.length; i++) {
+      var c = str.charCodeAt(i);
+      if (c < 0x80) bytes.push(c);
+      else if (c < 0x800) { bytes.push(0xC0 | (c >> 6), 0x80 | (c & 63)); }
+      else if (c < 0x10000) { bytes.push(0xE0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63)); }
+      else { bytes.push(0xF0 | (c >> 18), 0x80 | ((c >> 12) & 63), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63)); }
+    }
+    var l = bytes.length * 8;
+    bytes.push(0x80);
+    while (bytes.length % 64 !== 56) bytes.push(0);
+    for (i = 7; i >= 0; i--) bytes.push((l / Math.pow(2, i * 8)) & 0xFF);
+    for (var off = 0; off < bytes.length; off += 64) {
+      for (i = 0; i < 16; i++) w[i] = (bytes[off + i * 4] << 24) | (bytes[off + i * 4 + 1] << 16) | (bytes[off + i * 4 + 2] << 8) | bytes[off + i * 4 + 3];
+      var a = H[0], b = H[1], c2 = H[2], d2 = H[3], e = H[4];
+      for (j = 0; j < 80; j++) {
+        var f, kk;
+        if (j < 20) { f = (b & c2) | ((~b) & d2); kk = 0x5A827999; }
+        else if (j < 40) { f = b ^ c2 ^ d2; kk = 0x6ED9EBA1; }
+        else if (j < 60) { f = (b & c2) | (b & d2) | (c2 & d2); kk = 0x8F1BBCDC; }
+        else { f = b ^ c2 ^ d2; kk = 0xCA62C1D6; }
+        var tmp = (rl(a, 5) + f + e + kk + (w[j] || (w[j] = rl(w[j - 3] ^ w[j - 8] ^ w[j - 14] ^ w[j - 16], 1)))) | 0;
+        e = d2; d2 = c2; c2 = rl(b, 30); b = a; a = tmp;
+      }
+      H[0] = (H[0] + a) | 0; H[1] = (H[1] + b) | 0; H[2] = (H[2] + c2) | 0; H[3] = (H[3] + d2) | 0; H[4] = (H[4] + e) | 0;
+    }
+    return H.map(function (x) { return ('0000000' + (x >>> 0).toString(16)).slice(-8); }).join('');
+  }
+
   function historyView(st) {
     var items = st.history.map(function (h, i) {
       return '<div class="hitem"><span class="hq">第' + (i + 1) + '轮</span>' +
@@ -765,9 +962,9 @@
     ['你有没有发现过一个别人没注意到的用户问题？',
      '不是「我发现大家都要退货」，而是「我发现定制品退货这一条，客服自己也说不清，得先问是不是定制品——这个区别没人写进话术里」'],
     ['你有没有在信息不充分时，独立做过一个产品判断？',
-     '我说这个功能不用 AI，因为答案能提前写出来——当时团队里没人同意，我拿了 20 条真实问法跑了一遍，证明规则就够'],
+     '我说这个功能不用 AI，因为答案能提前写出来——当时团队里没人同意，我拿了 12 条真实问法跑了一遍，证明规则就够'],
     ['你有没有因为真实证据，推翻过自己原来的方案？',
-     '我原以为它会答错在语气上，把 20 条样本跑完才发现，它错的全是分不清普通商品和定制品这一类，语气上一条都没错，我一开始把它想反了']
+     '我原以为它会答错在语气上，把 12 条样本跑完才发现，它错的全是答应了店规里没有的事这一类，语气上一条都没错，我一开始把它想反了']
   ];
 
   function l31Errs(p) {
@@ -825,7 +1022,7 @@
     return shellWrap('3-1', '<div class="card"><h2>第三层 3-1 · 简历怎么讲</h2>' +
       '<p class="brief">把前面填的东西拼成简历上能写的一段。原料是自动带出来的，不用再填一遍。</p>' +
       bodyMd('l31') +
-      '<div class="demoNote">正文里那句「20 条样本测下来，错的从 7 条降到 3 条」是<b>格式示范，不是你的数据</b>。你的数字必须是你自己真跑出来的——写不出来就写「还没测」，别照抄这句。</div>' +
+      '<div class="demoNote">正文里那句「12 条样本测下来，错的从 5 条降到 1 条」是<b>格式示范，不是你的数据</b>——你这批真跑出来的是错 5 条、改完 0 条，以你自己作业里的数为准。你的数字必须是你自己真跑出来的——写不出来就写「还没测」，别照抄这句。</div>' +
       '<div class="srcbox"><b>你的三段经历（来自第一层 1-2）</b>' +
       rows.map(function (r) { return '<div class="small">· ' + esc(r) + '</div>'; }).join('') +
       '<b>四关成果</b>' + ev.map(function (r) { return '<div class="small">· ' + esc(r) + '</div>'; }).join('') + '</div>' +
@@ -954,11 +1151,13 @@
       return out.slice(0, 3);
     }
     if (k === 'level3') {
-      (L.samples || []).forEach(function (sm, i) {
-        if (sm.label !== 'bad' || !(sm.input || '').trim()) return;
-        if (out.length) return;
-        out.push('第' + (i + 1) + '条：' + sm.input);
-        if ((sm.actual || '').trim()) out.push('它当时答成了：' + sm.actual);
+      var its = eb().items || [];
+      its.forEach(function (it) {
+        var pp = p3(it.no);
+        if (pp.label !== 'bad' || out.length) return;
+        out.push('第' + it.no + '条：' + it.q);
+        out.push('它当时答的是：' + it.v1);
+        out.push('他归的类：' + (pp.cat || '未选'));
       });
       return out;
     }
