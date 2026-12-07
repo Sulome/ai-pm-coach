@@ -351,3 +351,8 @@ details.fail a{color:var(--accent);text-decoration:none}
 .cmp b { font-size:15px; color:var(--ink); }
 .promptpre { white-space:pre-wrap; word-break:break-word; font-size:12.5px; line-height:1.6; background:#f6f8fb; border-radius:6px; padding:10px; max-height:260px; overflow:auto; font-family:ui-monospace,Menlo,Consolas,monospace; color:#3c4149; }
 @media (max-width:720px){ .pickrow .lbl { flex:1; text-align:center; } .keybox, .cmpbox { padding:10px 12px; } }
+
+/* 关 3 判题页的店规清单 */
+details.rulesbox{margin:6px 0 14px}
+ol.rulelist{margin:8px 0 6px;padding-left:22px;font-size:14px;line-height:1.75;color:#23262d}
+ol.rulelist li{margin:4px 0}
