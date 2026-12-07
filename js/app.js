@@ -435,7 +435,27 @@
     if ($('submit')) $('submit').onclick = function () { submitLevel('level2'); };
   }
 
+  // 批量粘贴：一行一条，逗号/制表符分隔，第一列是输入、第二列是期望（可省）。
+  // 目的是让「凑 20 条」在页面上是几分钟的事，而不是让人一条条点 20 次「加一条样本」。
+  function parseBulkSamples(text) {
+    return (text || '').split(/\r?\n/).map(function (line) {
+      line = line.trim();
+      if (!line) return null;
+      var head = line.charAt(0);
+      // 允许行首标「错：」「对：」「[错]」这类前缀，省得再点一遍
+      var label = 'good';
+      var m = line.match(/^(?:[-*·]\s*)?(?:[\[【(（]\s*(错|对|bad|good)\s*[\]】)）]\s*[：:、,，\t]?|(错|对|bad|good)\s*[：:、,，\t])\s*/i);
+      if (m) { var kw = m[1] || m[2]; label = (kw === '错' || /^bad$/i.test(kw)) ? 'bad' : 'good'; line = line.slice(m[0].length); }
+      else if (head === '-' || head === '*' || head === '·') line = line.slice(1).trim();
+      var parts = line.split(/\t|\s*[,，]\s*/);
+      var input = (parts[0] || '').trim();
+      if (!input) return null;
+      return { input: input, expect: (parts.slice(1).join('，') || '').trim(), label: label, actual: '' };
+    }).filter(function (x) { return !!x; });
+  }
+
   function formSamples(L, st) {
+    var withInput = st.samples.filter(function (s) { return (s.input || '').trim(); }).length;
     var h = st.samples.map(function (s, i) {
       return '<div class="samplebox"><div class="shead"><span class="num">' + (i + 1) + '</span>' +
         '<button class="lbl' + (s.label === 'good' ? ' good' : '') + '" data-l="good" data-i="' + i + '">对</button>' +
@@ -448,7 +468,13 @@
     }).join('');
     setTimeout(bindSamples, 0);
     return '<h2>' + esc(L.title) + '</h2>' + bodyMd('level3') + '<div class="card actpad">' +
-      '<p class="actitle">这一关要你交的东西</p><p class="brief">' + esc(L.brief) + '</p>' + h +
+      '<p class="actitle">这一关要你交的东西</p><p class="brief">' + esc(L.brief) + '</p>' +
+      '<details class="fold"><summary>一条一条嫌慢？把 20 条一次性粘进来</summary>' +
+      '<p class="hintline">一行一条，格式：输入 + 逗号 + 你期望的答案（期望可以不写）。行的开头可以写「错：」或「对：」，写了就自动帮你标好。</p>' +
+      '<textarea id="bulk" class="big" placeholder="定制品能退货吗，定制的不支持七天无理由…&#10;错：这个多少钱，这款 299"></textarea>' +
+      '<button id="bulkadd" class="secondary">批量添加</button>' +
+      '</details>' +
+      '<div class="meter" id="samplecount">已填 ' + withInput + ' / 20 条</div>' + h +
       '<button id="addsample" class="secondary">加一条样本</button>' +
       '<div id="errs" class="errbox">' + errsHTML(st.errs) + '</div>' +
       '<button id="submit" class="primary">交作业</button></div>';
@@ -459,12 +485,25 @@
       b.onclick = function () { st.samples[+b.dataset.i].label = b.dataset.l; save(); renderLevel('level3'); };
     });
     document.querySelectorAll('.in').forEach(function (el) {
-      el.oninput = function () { st.samples[+el.dataset.i][el.dataset.f] = el.value; save(); };
+      el.oninput = function () {
+        st.samples[+el.dataset.i][el.dataset.f] = el.value; save();
+        var n = st.samples.filter(function (s) { return (s.input || '').trim(); }).length;
+        if ($('samplecount')) $('samplecount').textContent = '已填 ' + n + ' / 20 条';
+      };
     });
     document.querySelectorAll('[data-del]').forEach(function (b) {
       b.onclick = function () { st.samples.splice(+b.dataset.del, 1); save(); renderLevel('level3'); };
     });
     if ($('addsample')) $('addsample').onclick = function () { st.samples.push({ input: '', expect: '', label: 'good', actual: '' }); save(); renderLevel('level3'); };
+    if ($('bulkadd')) $('bulkadd').onclick = function () {
+      var got = parseBulkSamples(($('bulk').value || ''));
+      if (!got.length) { st.errs = ['粘进来的内容里没读到样本。一行一条，冒号后面直接写用户会怎么问。']; save(); renderLevel('level3'); return; }
+      // 顶掉那些还没填输入的空行，剩下的直接接在后面
+      var keep = st.samples.filter(function (s) { return (s.input || '').trim(); });
+      st.samples = keep.concat(got).slice(0, 20);
+      st.errs = [];
+      save(); renderLevel('level3');
+    };
     if ($('submit')) $('submit').onclick = function () { submitLevel('level3'); };
   }
 
@@ -536,21 +575,31 @@
       '\n\n【本轮位置】这是第 ' + (S.levels[id].round) + ' 轮（这一关最多 ' + L.maxRounds + ' 轮）。';
   }
   function localQuestion(L, st) {
+    // 断网兜底：同一关不能三轮回同一句。按 st.round 换角度，第 3 轮之后保持第 3 轮的问法。
+    var rd = Math.max(1, Math.min(st.round || 1, 3));
     if (L.formType === 'judge') {
       var ai = st.answers.findIndex(function (a) { return a.choice === 'ai'; });
       if (ai < 0) ai = 0;
       var q = (st.answers[ai].reason || '').slice(0, 30) || '这个判断';
-      return '你说「' + q + '」——那它答错一次，具体会让谁损失什么？这笔损失最后算在谁头上？';
+      if (rd <= 1) return '你说「' + q + '」——那它答错一次，具体会让谁损失什么？这笔损失最后算在谁头上？';
+      if (rd === 2) return '再往下问一层：这个损失出了以后，是谁去收拾？他当天还能干别的活吗？说一个具体的人和一个具体的动作。';
+      return '最后问一句反的：如果真像你说的那样，这笔损失一定会发生，那你当初为什么还判「用 AI」？说清你换来的那个好处是什么。';
     }
     if (L.formType === 'steps') {
       var m = st.steps.findIndex(function (s) { return s.who === 'model'; });
-      return '第 ' + (m + 1) + ' 步你交给了模型。它超时 10 秒没回，这时候用户屏幕上是什么？谁在等他？';
+      if (rd <= 1) return '第 ' + (m + 1) + ' 步你交给了模型。它超时 10 秒没回，这时候用户屏幕上是什么？谁在等他？';
+      if (rd === 2) return '模型那一步答歪了（答得挺像真的，但是错的），你在哪一步能发现？发现的时候，这句话有没有已经发出去？';
+      return '换个角度：如果这一步干脆不用模型，用规则或人工也能干，你损失的是什么？这个损失和模型出错的风险比，哪个更贵？';
     }
     if (L.formType === 'samples') {
       var bad = st.samples.findIndex(function (s) { return s.label === 'bad'; });
-      return '你标成错的那条（第 ' + (bad + 1) + ' 条）——错的时候它嘴里出来的是哪句话？用户屏幕上看到的是哪几个字？';
+      if (rd <= 1) return '你标成错的那条（第 ' + (bad + 1) + ' 条）——错的时候它嘴里出来的是哪句话？用户屏幕上看到的是哪几个字？';
+      if (rd === 2) return '这条错，用户信了以后会做什么？他做错的那一步，你能在他做完之前拦住吗？怎么拦？';
+      return '最后问：这批样本里错了的这几条，是同一个毛病，还是好几个不同的毛病？你怎么判断的？';
     }
-    return '你说这一列能发现它坏了——上线以后你每天看哪个数？到多少算不对？谁来看？';
+    if (rd <= 1) return '你说这一列能发现它坏了——上线以后你每天看哪个数？到多少算不对？谁来看？';
+    if (rd === 2) return '这个数要多久才能看出不对？要是它慢慢变坏，你一周才看一次，会不会已经出了几十单才被你发现？';
+    return '最后一问：如果你只有一个人、每天只有十分钟，这三行里你最愿意先盯哪一行？为什么是它，不是另外两个？';
   }
 
   function askView(L, st) {
