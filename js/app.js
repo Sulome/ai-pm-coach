@@ -24,8 +24,15 @@
       if (!raw) return JSON.parse(JSON.stringify(DEFAULT));
       var d = JSON.parse(raw);
       var m = JSON.parse(JSON.stringify(DEFAULT));
-      // 浅合并，容错
-      ['layer1', 'layers', 'layer3'].forEach(function (k) { if (d[k]) m[k] = d[k]; });
+      // 逐层合并，容错：老版本存下来的状态可能缺 p31/p32/p33，
+      // 整块替换会让 3-1/3-2/3-3 读到 undefined 直接白屏。
+      ['layer1', 'layer3'].forEach(function (k) {
+        if (!d[k]) return;
+        Object.keys(m[k]).forEach(function (sub) {
+          if (d[k][sub] !== undefined && d[k][sub] !== null) m[k][sub] = d[k][sub];
+        });
+      });
+      if (d.layers) m.layers = d.layers;
       if (d.levels) Object.keys(m.levels).forEach(function (k) { if (d.levels[k]) m.levels[k] = d.levels[k]; });
       if (Array.isArray(d.log)) m.log = d.log;
       return m;
