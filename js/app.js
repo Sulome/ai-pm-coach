@@ -716,40 +716,15 @@
     // 断网兜底：同一关不能三轮回同一句。按 st.round 换角度，第 3 轮之后保持第 3 轮的问法。
     var rd = Math.max(1, Math.min(st.round || 1, 4));
     if (L.formType === 'judge') {
-      // 「用一半 + 人兜底」的追问空间最大，优先挑它；没有才挑「用 AI」。
-      var pick = st.answers.findIndex(function (a) { return a.choice === 'half'; });
-      var isHalf = pick >= 0;
-      if (!isHalf) {
-        pick = st.answers.findIndex(function (a) { return a.choice === 'ai'; });
-        if (pick < 0) pick = 0;
-      }
-      var q = (st.answers[pick].reason || '').slice(0, 30) || '这个判断';
-      if (isHalf) {
-        if (rd <= 1) return '你说「' + q + '」——那剩下那一半交给谁？凭什么是他，不是别人？';
-        if (rd === 2) return '这个人要是那天请假了、或者漏看了，你从哪儿知道？说一个你每天能看到的信号。';
-        return '最后问一句：既然有一半要人接，那这一半为什么不能也交给 AI？说清你不敢交的那件事是什么。';
-      }
-      // 选「不用 AI」的人要按他给的理由问，不能一律问代价——
-      // 理由写「一年才几十次」的，问它答错的代价等于问偏了，他该算的是账。
-      var ri = st.answers.findIndex(function (a) { return a.choice === 'rule'; });
-      if (ri >= 0) {
-        var rr = st.answers[ri].reason || '';
-        var rq = rr.slice(0, 30) || '这个判断';
-        if (/(一年才|一年只|用不了几次|几十次|太少|不值得|不划算|没必要)/.test(rr)) {
-          if (rd <= 1) return '你说「' + rq + '」——一年几次？一次要多久？两个数都没给，这笔账算不下来。';
-          if (rd === 2) return '换个问法：搭这么一套要多少小时？跟你一年省下来的那些时间比，哪边多？';
-          return '最后一问：如果一年只有那几次，那临时找个人做，是不是反而比搭它便宜？说清你为什么还考虑搭。';
-        }
-        if (/(赔不起|赔钱|担责|责任人|涉及钱|纠纷|不能出错|要人签字|法务|财务审)/.test(rr)) {
-          if (rd <= 1) return '你说「' + rq + '」——那这事交给谁做？他一天做多少条、一条多久？';
-          if (rd === 2) return '他请假、或者忙不过来那天，这些活谁接？说一个具体的人。';
-          return '最后一问：如果人来做，做错了怎么发现？说一个你每天能看到的信号。';
-        }
-        if (rd <= 1) return '你说「' + rq + '」——那规则表接不住的那一条长什么样？它来了降级给谁？';
-      }
-      if (rd <= 1) return '你说「' + q + '」——那它答错一次，具体会让谁损失什么？这笔损失算在谁头上？';
-      if (rd === 2) return '再往下问一层：这个损失出了以后，是谁去收拾？他当天还能干别的活吗？说一个具体的人和一个具体的动作。';
-      return '最后问一句反的：如果真像你说的那样，这笔损失一定会发生，那你当初为什么还判「用 AI」？说清你换来的那个好处是什么。';
+      // 问句和判定共用同一套：分支走 RULES.pickBranch1，轮次走 RULES.L1_ASK。
+      // 以前问句写在这里、判定写在 rules.js，各写一套正则各排一套顺序，
+      // 第二轮第三轮就打架——用户照着被问的问题答对，照样判不过。
+      var br = RULES.pickBranch1(st.answers || []);
+      var pick = br.index;
+      var one = (st.answers || [])[pick] || {};
+      var q = (one.reason || '').slice(0, 30) || '这个判断';
+      var bank = RULES.L1_ASK[br.branch] || RULES.L1_ASK.A;
+      return bank[Math.min(rd, bank.length) - 1].replace('{q}', q);
     }
     if (L.formType === 'steps') {
       var m = st.steps.findIndex(function (s) { return s.who === 'model'; });
