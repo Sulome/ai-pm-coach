@@ -75,7 +75,38 @@ window.API = (function(){
     return { _failed: true, _source: cfg.kind, _err: lastErr };
   }
 
-  return { ask: ask, getKey: getKey,
+  /* 关 3「试一条」用：单次、原样返回文本、不解析 JSON、超时 10 秒、免费通道不重试 */
+  async function chat(sys, user){
+    var cfg = buildCfg();
+    if (typeof navigator !== 'undefined' && navigator.onLine === false)
+      return { _failed: true, _source: cfg.kind, _err: 'offline' };
+    var ctrl, timer;
+    try {
+      var txt = await new Promise(function(resolve, reject){
+        ctrl = new AbortController();
+        timer = setTimeout(function(){ ctrl.abort(); reject(new Error('timeout')); }, 10000);
+        var body = { model: cfg.model, temperature: 0.4,
+          messages: [{role:'system', content: sys}, {role:'user', content: user}] };
+        fetch(cfg.url, { method:'POST', headers: cfg.headers, body: JSON.stringify(body), signal: ctrl.signal })
+          .then(function(r){
+            clearTimeout(timer);
+            if (!r.ok) throw new Error('http' + r.status);
+            return r.json();
+          })
+          .then(function(d){
+            var t = d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content;
+            if (!t) throw new Error('empty');
+            resolve(String(t).trim());
+          })
+          .catch(function(e){ clearTimeout(timer); reject(e); });
+      });
+      return { _ok: true, text: txt, _source: cfg.kind };
+    } catch(e){
+      return { _failed: true, _source: cfg.kind, _err: e.message || 'error' };
+    }
+  }
+
+  return { ask: ask, chat: chat, getKey: getKey,
     setKey: function(k){ try { localStorage.setItem('pm_coach_key', k); } catch(e){} },
     clearKey: function(){ try { localStorage.removeItem('pm_coach_key'); } catch(e){} } };
 })();
