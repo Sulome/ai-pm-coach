@@ -883,7 +883,8 @@
       '<div class="cmp"><span class="c1">第一版（只写了角色和语气）</span><b>错 ' + w1 + ' 条</b></div>' +
       '<div class="cmp"><span class="c1">第二版（补上 8 条店铺规则）</span><b>错 ' + (w2 === '' ? '没测' : w2) + ' 条</b></div>' +
       '<div class="small">' + esc(key.note || '') + '</div>' +
-      '<div class="small dim">这是实测结果，不是设计目标。第二版真的全对了，我没有为了好看留一条错。</div></div>' +
+      '<div class="small dim">第二版真的全对了，我没有为了好看留一条错。</div>' +
+      '<div class="small"><b>第二版全对，是因为那 8 条规则被我写全了。</b>真实产品里做不到这样——规则会变、会漏，客户问的十有八九超出你写的那几条。所以这不是终点，是下一关的起点：规则没覆盖到的地方会怎么坏。</div></div>' +
       '<details class="fold"><summary>这批数据的出处（面试时可以核）</summary>' +
       '<div class="small">' +
       '录制时间：' + esc(m.recorded_at || '') + '<br>' +
