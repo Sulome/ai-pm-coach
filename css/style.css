@@ -314,3 +314,40 @@ details.fail a{color:var(--accent);text-decoration:none}
 }
 .refbox .small { font-size: 12.5px; color: #40506b; }
 .refbox .dim { color: #7c8aa3; margin-top: 4px; }
+
+/* ---------- 关 3：判 12 条真实问答 ---------- */
+.evalnote { background:#f6f8fb; border-left:3px solid var(--accent); padding:10px 12px; border-radius:6px; font-size:14px; color:#3c4149; margin:10px 0 14px; line-height:1.6; }
+.evalbox { border:1px solid #e3e6eb; border-radius:10px; padding:12px 14px; margin:0 0 12px; background:#fff; }
+.evalbox.isbad { border-color:#f0c9a8; background:#fffdfa; }
+.evalhead { display:flex; gap:10px; align-items:flex-start; margin-bottom:6px; }
+.evalbox .num { flex:0 0 auto; display:inline-block; min-width:22px; height:22px; line-height:22px; text-align:center; background:#eef1f6; border-radius:11px; font-size:12px; color:#5a6270; }
+.evalbox.isbad .num { background:#ffe6cf; color:#a4580d; }
+.evq { font-size:15px; line-height:1.55; }
+.eva { font-size:14px; line-height:1.65; color:#414751; background:#f8f9fb; border-radius:6px; padding:8px 10px; }
+.eva b, .evq b { color:#6b7280; font-weight:500; font-size:13px; }
+.pickrow { display:flex; gap:8px; margin-top:10px; }
+.pickrow .lbl { flex:0 0 auto; padding:6px 16px; border:1px solid #d5dae2; background:#fff; border-radius:16px; font-size:13px; color:#4a515b; cursor:pointer; }
+.pickrow .lbl.good { border-color:var(--good); background:var(--good); color:#fff; }
+.pickrow .lbl.bad { border-color:var(--bad); background:var(--bad); color:#fff; }
+.badfields { margin-top:10px; display:flex; flex-direction:column; gap:8px; }
+.badfields .ein, .badfields .ecat { width:100%; box-sizing:border-box; padding:9px 11px; border:1px solid #dbe0e8; border-radius:8px; font-size:14px; font-family:inherit; background:#fff; }
+.probeout { margin-top:10px; }
+.probeitem { font-size:14px; line-height:1.7; padding:8px 10px; border-radius:6px; background:#f6f8fb; margin-bottom:6px; }
+.probeitem.ok { background:#eef8f2; }
+.probeitem.bad { background:#fdf0ef; }
+.keybox { border:1px solid #e3e6eb; border-radius:10px; padding:14px 16px; margin:14px 0; background:#fbfcfe; }
+.keybox h3 { margin:0 0 6px; font-size:16px; }
+.keyrow { border-top:1px solid #eaedf2; padding:10px 0 4px; }
+.keyrow.hit .kh b { color:var(--good); }
+.keyrow.miss .kh b { color:var(--bad); }
+.keyrow .kh { display:flex; gap:8px; align-items:center; font-size:13px; margin-bottom:4px; }
+.kcat { font-size:12px; background:#eef1f6; border-radius:10px; padding:1px 8px; color:#5a6270; }
+.keyrow .kq, .keyrow .ka, .keyrow .kw, .keyrow .kv2 { font-size:13.5px; line-height:1.6; color:#414751; }
+.keyrow .kw b, .keyrow .kv2 b { color:#6b7280; font-weight:500; }
+.keyrow .kv2 { color:#12734a; }
+.cmpbox { border:1px solid #e3e6eb; border-radius:10px; padding:14px 16px; margin:14px 0; background:#fff; }
+.cmpbox h3 { margin:0 0 8px; font-size:16px; }
+.cmp { display:flex; justify-content:space-between; align-items:center; padding:8px 0; border-bottom:1px dashed #eaedf2; font-size:14px; }
+.cmp b { font-size:15px; color:var(--ink); }
+.promptpre { white-space:pre-wrap; word-break:break-word; font-size:12.5px; line-height:1.6; background:#f6f8fb; border-radius:6px; padding:10px; max-height:260px; overflow:auto; font-family:ui-monospace,Menlo,Consolas,monospace; color:#3c4149; }
+@media (max-width:720px){ .pickrow .lbl { flex:1; text-align:center; } .keybox, .cmpbox { padding:10px 12px; } }
