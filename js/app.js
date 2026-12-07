@@ -1014,6 +1014,11 @@
       }).join('') +
       '<button id="exp33" class="primary">导出成一段文字</button>' +
       '<button id="share33" class="primary">生成分享链接</button>' +
+      (function () {
+        var pd0 = ['level1', 'level2', 'level3', 'level4'].filter(function (k, i) { return S.levels[k].done; }).length;
+        return pd0 === 4 ? '<p class="small">四关都过了，这条可以直接发。</p>'
+          : '<p class="small" style="color:#c88400">四关还没跑完，生成的链接会照实写「这份还没跑完：还差关 X」。自己先预览没问题，别这时候发给面试官。</p>';
+      })() +
       '<div id="sharebox"></div>' +
       '<p class="small">' + (allFilled && S.layer3.p33.link ? '四块齐了，也附了链接——可以发了。' : '导出后可以粘到简历或发给 HR；链接空着也能发，但作品页顶部会显示「（没附成品链接）」。') + '</p>' +
       '</div>');
