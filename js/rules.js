@@ -128,10 +128,23 @@
     stuckHint: '你能拆出步骤，拆不出「哪一步会断」。流程图不是画给人看的，是画给「明天出事」看的。',
     fallback: function (hw, round, lastReply) {
       var t = lastReply || '';
+      // 全程没有模型节点（情况 D）：问的是「真用不上还是没想清楚」，不能拿断点那套词去判。
+      var noModel = !(hw && hw.steps || []).some(function (x) { return x.who === 'model'; });
+      if (noModel) {
+        if (!t) return { verdict: 'half', missing: '你还没说这条路为什么不用模型。' };
+        var reason = /(固定|写死|没几种|就那几|标准答案|照表|查表|替换|规则能全覆盖|数得清|数得过来)/.test(t);
+        var per = /[0-9]|[几九八七六五四三二一两半]+(?:成|种|条|个|类)|全部|大多数|数过|统计过|跑过/.test(t);
+        var guess = /(大概|感觉|应该吧|差不多|可能吧)/.test(t);
+        if (reason && per) return { verdict: 'pass', missing: '' };
+        if (reason || per) return { verdict: 'half', missing: '你给了理由，但没说清这个理由能不能验：这类问法你数过总共几种、规则盖住了几成？' };
+        if (guess) return { verdict: 'half', missing: '「大概」「感觉」不算理由。这类问法到底有几种、你是不是真数过？' };
+        return { verdict: 'fail', missing: '没说清为什么这一步用不上模型。' };
+      }
       if (!t) return { verdict: 'half', missing: '你还没说这一步断了会怎样。' };
-      var hasFail = /(重试|降级|转人工|人工|提示|兜底|超时|排队|回退|报错)/.test(t);
+      var hasFail = /(重试|再试|降级|转人工|人工|提示|兜底|超时|排队|回退|报错|显示|弹|等|稍后)/.test(t);
       var hasWho = /(用户|客户|售前|同事|老板|他|她|人)/.test(t);
-      var hasNum = /[0-9]/.test(t);
+      // 中文数字也算数：「转圈十秒」「两百条里二十条」都是量过的说法
+      var hasNum = /[0-9]|[一二三四五六七八九十百千万两半]\s*(?:秒|分钟|条|次|成|天|个)/.test(t);
       if (/(不会|不可能)\s*(超时|出错|断)/.test(t)) return { verdict: 'fail', missing: '任何系统都会断，你说不会断，等于没准备。' };
       if (hasFail && (hasWho || hasNum)) return { verdict: 'pass', missing: '' };
       if (hasFail) return { verdict: 'half', missing: '说了怎么兜，没说谁在等、等多久。' };
