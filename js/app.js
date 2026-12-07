@@ -614,7 +614,7 @@
   }
   function localQuestion(L, st) {
     // 断网兜底：同一关不能三轮回同一句。按 st.round 换角度，第 3 轮之后保持第 3 轮的问法。
-    var rd = Math.max(1, Math.min(st.round || 1, 3));
+    var rd = Math.max(1, Math.min(st.round || 1, 4));
     if (L.formType === 'judge') {
       var ai = st.answers.findIndex(function (a) { return a.choice === 'ai'; });
       if (ai < 0) ai = 0;
@@ -644,6 +644,7 @@
     }
     if (rd <= 1) return '你说这一列能发现它坏了——上线以后你每天看哪个数？到多少算不对？谁来看？';
     if (rd === 2) return '这个数要多久才能看出不对？要是它慢慢变坏，你一周才看一次，会不会已经出了几十单才被你发现？';
+    if (rd === 3) return '换个角度问归因：你把这一条归到这一类（模型／知识库／流程／工程），凭什么？如果根子其实是另一类，你接下来要改的东西会不一样吗？';
     return '最后一问：如果你只有一个人、每天只有十分钟，这三行里你最愿意先盯哪一行？为什么是它，不是另外两个？';
   }
 
