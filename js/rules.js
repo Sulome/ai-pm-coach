@@ -261,6 +261,7 @@
       if (rows.length < 3) errs.push('三条风险都写出来。一条都想不到，说明没想过这东西会怎么死。');
       rows.forEach(function (r, i) {
         if (!r.cat) errs.push('第 ' + (i + 1) + ' 条还没选是哪一类的问题。');
+        if ((r.loss || '').trim().length < 4) errs.push('第 ' + (i + 1) + ' 条「用户损失什么」还空着——三条风险里这一列最容易漏，可它才是判断该不该管这一条的依据。');
         if ((r.how || '').trim().length < 4) errs.push('第 ' + (i + 1) + ' 条「你怎么知道它坏了」还空着——这一列空着，等于打算等用户来骂你才发现。');
       });
       return errs;
